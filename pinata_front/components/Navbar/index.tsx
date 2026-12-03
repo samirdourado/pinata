@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { WalletButton } from "@/components/WalletButton";
+import { WalletSignInButton } from "@/components/WalletSignInButton";
 import { SOLANA_CLUSTER_LABEL } from "@/utils/solana";
 
 const navigation = [
@@ -27,7 +28,7 @@ export const Navbar = () => {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isReady, logout } = useAuth();
+  const { user, pendingWallet, isReady, logout } = useAuth();
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-card-border bg-(--card)/80 backdrop-blur-md px-4 sm:px-8 xl:px-0 py-3">
@@ -104,29 +105,24 @@ export const Navbar = () => {
               <button
                 type="button"
                 onClick={() => {
-                  logout();
-                  router.replace("/login");
+                  void logout();
+                  router.replace("/");
                 }}
                 className="whitespace-nowrap rounded-xl px-2 py-2.5 text-xs font-semibold text-muted transition-colors hover:bg-background hover:text-foreground sm:px-3 sm:text-sm"
               >
                 Sign out
               </button>
             </>
+          ) : pendingWallet ? (
+            // Signed with the wallet, but no username yet
+            <Link
+              href="/login"
+              className="whitespace-nowrap rounded-xl bg-primary px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-primary-hover sm:px-4 sm:text-sm"
+            >
+              Complete profile
+            </Link>
           ) : (
-            <div className="flex items-center gap-2">
-              <Link
-                href="/login"
-                className="whitespace-nowrap rounded-xl border border-card-border bg-background px-3 py-2.5 text-xs font-semibold text-foreground transition-colors hover:border-primary sm:px-4 sm:text-sm"
-              >
-                Sign in
-              </Link>
-              <Link
-                href="/register"
-                className="whitespace-nowrap rounded-xl bg-primary px-3 py-2.5 text-xs font-bold text-white transition-colors hover:bg-primary-hover sm:px-4 sm:text-sm"
-              >
-                Create account
-              </Link>
-            </div>
+            <WalletSignInButton />
           )}
           {isReady && user && (
             <div className="relative">

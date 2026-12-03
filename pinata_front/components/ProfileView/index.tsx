@@ -10,6 +10,7 @@ import { useSocial } from "@/components/SocialProvider";
 import { iProfile } from "@/interface/profile";
 import { getProfilePinataSol } from "@/utils/pinata";
 import { ProfileUpdateInput, profileUpdateSchema } from "@/utils/authStore";
+import { shortenAddress } from "@/utils/solana";
 import { sortPosts } from "@/utils/sortPosts";
 
 export const ProfileView = ({
@@ -119,7 +120,9 @@ export const ProfileView = ({
               Joined Pinata in {profile.memberSince}
             </p>
             {isOwnProfile && user && (
-              <p className="mt-1 text-xs text-muted">{user.email}</p>
+              <p className="mt-1 text-xs text-muted">
+                Wallet {shortenAddress(user.wallet)}
+              </p>
             )}
           </div>
           {isOwnProfile ? (
@@ -257,8 +260,9 @@ export const ProfileView = ({
             </div>
             <div className="sm:col-span-2">
               <p className="text-xs text-muted">
-                Account email: {user?.email} · Email changes are not available
-                in this prototype.
+                Your account is your wallet
+                {user ? ` (${shortenAddress(user.wallet)})` : ""}. To use
+                another wallet, sign out and sign in with it.
               </p>
             </div>
             {formError && (

@@ -1,80 +1,71 @@
+import bs58 from "bs58";
 import { z } from "zod";
-import { PROFILES } from "@/data/mockData";
 import { iProfile } from "@/interface/profile";
+import { apiRequest, ApiError } from "@/utils/apiClient";
 
-const USERS_KEY = "pinata-auth-users-v1";
-const SESSION_KEY = "pinata-auth-session-v1";
-
-const usernameSchema = z
-  .string()
-  .trim()
-  .min(3, "Username must be at least 3 characters.")
-  .max(20, "Username must be 20 characters or fewer.")
-  .regex(/^[a-zA-Z0-9_]+$/, "Use only letters, numbers, and underscores.")
-  .transform((value) => value.toLowerCase());
-
-const passwordSchema = z
-  .string()
-  .min(6, "Password must be at least 6 characters.")
-  .max(12, "Password must be 12 characters or fewer.");
-
-export const loginSchema = z.object({
-  identifier: z.string().trim().min(1, "Enter your email or username."),
-  password: passwordSchema,
-});
-
-export const registrationSchema = z
-  .object({
-    displayName: z
-      .string()
-      .trim()
-      .min(2, "Name must be at least 2 characters.")
-      .max(60, "Name must be 60 characters or fewer."),
-    username: usernameSchema,
-    email: z.string().trim().email("Enter a valid email address.").transform((value) => value.toLowerCase()),
-    bio: z.string().trim().max(160, "Bio must be 160 characters or fewer."),
-    password: passwordSchema,
-    confirmPassword: z.string(),
-  })
-  .refine((value) => value.password === value.confirmPassword, {
-    message: "Passwords do not match.",
-    path: ["confirmPassword"],
-  });
-
+/** Same rules as the API (pinata_back/api/src/users.rs). */
 export const profileUpdateSchema = z.object({
   displayName: z
     .string()
     .trim()
     .min(2, "Name must be at least 2 characters.")
     .max(60, "Name must be 60 characters or fewer."),
-  username: usernameSchema,
+  username: z
+    .string()
+    .trim()
+    .min(3, "Username must be at least 3 characters.")
+    .max(20, "Username must be 20 characters or fewer.")
+    .regex(/^[a-zA-Z0-9_]+$/, "Use only letters, numbers, and underscores.")
+    .transform((value) => value.toLowerCase()),
   bio: z.string().trim().max(160, "Bio must be 160 characters or fewer."),
 });
 
-const accountSchema = z.object({
-  id: z.string(),
-  username: usernameSchema,
-  displayName: z.string(),
-  email: z.string().email(),
-  bio: z.string(),
-  createdAt: z.string(),
-  passwordSalt: z.string(),
-  passwordHash: z.string(),
-});
-
-type StoredAccount = z.infer<typeof accountSchema>;
-
-export type AuthUser = Omit<StoredAccount, "passwordSalt" | "passwordHash">;
-
-export type LoginInput = z.infer<typeof loginSchema>;
-export type RegistrationInput = z.infer<typeof registrationSchema>;
 export type ProfileUpdateInput = z.infer<typeof profileUpdateSchema>;
+
+/** A signed-in account with a complete profile. */
+export interface AuthUser {
+  id: string;
+  wallet: string;
+  username: string;
+  displayName: string;
+  bio: string;
+  avatarUrl: string;
+  createdAt: string;
+}
+
+/** The API's account (`GET /me`). */
+interface ApiAccount {
+  id: string;
+  wallet: string;
+  username: string | null;
+  display_name: string | null;
+  bio: string;
+  avatar_url: string;
+  created_at: string;
+  needs_profile: boolean;
+}
+
+interface SignInChallenge {
+  nonce: string;
+  message: string;
+}
+
+export interface AuthSnapshot {
+  /** Null when signed out, and while the profile is still incomplete. */
+  user: AuthUser | null;
+  /** Wallet of a session whose username and name are not set yet. */
+  pendingWallet: string | null;
+  isReady: boolean;
+}
+
+/** A wallet's `signMessage` (Wallet Adapter): signs bytes, moves no SOL. */
+export type SignMessage = (message: Uint8Array) => Promise<Uint8Array>;
 
 export function authUserToProfile(user: AuthUser): iProfile {
   return {
     name: user.displayName,
     handle: user.username,
-    avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(user.username)}`,
+    avatar: user.avatarUrl,
     bio: user.bio,
     memberSince: new Date(user.createdAt).toLocaleDateString("en-US", {
       month: "long",
@@ -84,191 +75,123 @@ export function authUserToProfile(user: AuthUser): iProfile {
   };
 }
 
-function getAccounts(): StoredAccount[] {
-  try {
-    const stored = window.localStorage.getItem(USERS_KEY);
-    if (!stored) return [];
-    const parsed = z.array(accountSchema).safeParse(JSON.parse(stored));
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [];
+const SERVER_AUTH_SNAPSHOT: AuthSnapshot = {
+  user: null,
+  pendingWallet: null,
+  isReady: false,
+};
+let snapshot = SERVER_AUTH_SNAPSHOT;
+let sessionRequested = false;
+const listeners = new Set<() => void>();
+
+function setSnapshot(next: AuthSnapshot) {
+  snapshot = next;
+  listeners.forEach((listener) => listener());
+}
+
+function setAccount(account: ApiAccount | null) {
+  if (account && !account.needs_profile && account.username && account.display_name) {
+    setSnapshot({
+      user: {
+        id: account.id,
+        wallet: account.wallet,
+        username: account.username,
+        displayName: account.display_name,
+        bio: account.bio,
+        avatarUrl: account.avatar_url,
+        createdAt: account.created_at,
+      },
+      pendingWallet: null,
+      isReady: true,
+    });
+  } else {
+    setSnapshot({
+      user: null,
+      pendingWallet: account?.wallet ?? null,
+      isReady: true,
+    });
   }
 }
 
-function saveAccounts(accounts: StoredAccount[]) {
-  window.localStorage.setItem(USERS_KEY, JSON.stringify(accounts));
+/** Reads the session from the API cookie. A 401 just means signed out. */
+async function loadSession() {
+  try {
+    setAccount(await apiRequest<ApiAccount>("/me"));
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) {
+      console.error("Could not load the session:", error);
+    }
+    setAccount(null);
+  }
 }
 
-function toAuthUser(account: StoredAccount): AuthUser {
-  return {
-    id: account.id,
-    username: account.username,
-    displayName: account.displayName,
-    email: account.email,
-    bio: account.bio,
-    createdAt: account.createdAt,
-  };
-}
-
-function bytesToHex(bytes: Uint8Array) {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function hexToBytes(value: string) {
-  return Uint8Array.from(value.match(/.{2}/g) ?? [], (byte) =>
-    Number.parseInt(byte, 16),
-  );
-}
-
-async function hashPassword(password: string, salt: Uint8Array) {
-  const cryptoSalt = new Uint8Array(salt.byteLength);
-  cryptoSalt.set(salt);
-  const key = await window.crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"],
-  );
-  const digest = await window.crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt: cryptoSalt, iterations: 120_000, hash: "SHA-256" },
-    key,
-    256,
-  );
-  return bytesToHex(new Uint8Array(digest));
-}
-
-export function getStoredAuthUser(): AuthUser | null {
-  if (typeof window === "undefined") return null;
-  const sessionId = window.localStorage.getItem(SESSION_KEY);
-  const account = getAccounts().find((item) => item.id === sessionId);
-  return account ? toAuthUser(account) : null;
-}
-
-export interface AuthSnapshot {
-  user: AuthUser | null;
-  isReady: boolean;
-}
-
-const AUTH_CHANGE_EVENT = "pinata-auth-change";
-const SERVER_AUTH_SNAPSHOT: AuthSnapshot = { user: null, isReady: false };
-let authSnapshot: AuthSnapshot | null = null;
-
-/** Current session for useSyncExternalStore, cached until the session changes. */
+/** Current session for useSyncExternalStore. Same object until the session changes. */
 export function getAuthSnapshot(): AuthSnapshot {
-  authSnapshot ??= { user: getStoredAuthUser(), isReady: true };
-  return authSnapshot;
+  return snapshot;
 }
 
-/** The server has no localStorage, so it always renders the signed-out state. */
+/** The server has no session cookie access here, so it renders the loading state. */
 export function getServerAuthSnapshot(): AuthSnapshot {
   return SERVER_AUTH_SNAPSHOT;
 }
 
-function notifyAuthChange() {
-  authSnapshot = null;
-  window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
-}
-
-export async function registerUser(input: RegistrationInput): Promise<AuthUser> {
-  const validated = registrationSchema.parse(input);
-  const accounts = getAccounts();
-  if (accounts.some((account) => account.email === validated.email)) {
-    throw new Error("An account with this email already exists.");
-  }
-  if (accounts.some((account) => account.username === validated.username)) {
-    throw new Error("This username is already taken.");
-  }
-  if (PROFILES.some((profile) => profile.handle === validated.username)) {
-    throw new Error("This username is reserved for a demo profile.");
-  }
-
-  const salt = window.crypto.getRandomValues(new Uint8Array(16));
-  const account: StoredAccount = {
-    id: window.crypto.randomUUID(),
-    username: validated.username,
-    displayName: validated.displayName,
-    email: validated.email,
-    bio: validated.bio,
-    createdAt: new Date().toISOString(),
-    passwordSalt: bytesToHex(salt),
-    passwordHash: await hashPassword(validated.password, salt),
-  };
-
-  saveAccounts([...accounts, account]);
-  window.localStorage.setItem(SESSION_KEY, account.id);
-  notifyAuthChange();
-  return toAuthUser(account);
-}
-
-export async function loginUser(input: LoginInput): Promise<AuthUser> {
-  const validated = loginSchema.parse(input);
-  const identifier = validated.identifier.toLowerCase();
-  const account = getAccounts().find(
-    (item) => item.email === identifier || item.username === identifier,
-  );
-
-  if (!account) throw new Error("Invalid email, username, or password.");
-
-  const suppliedHash = await hashPassword(
-    validated.password,
-    hexToBytes(account.passwordSalt),
-  );
-  if (suppliedHash !== account.passwordHash) {
-    throw new Error("Invalid email, username, or password.");
-  }
-
-  window.localStorage.setItem(SESSION_KEY, account.id);
-  notifyAuthChange();
-  return toAuthUser(account);
-}
-
-export function updateAccountProfile(
-  accountId: string,
-  input: ProfileUpdateInput,
-): AuthUser {
-  const validated = profileUpdateSchema.parse(input);
-  const accounts = getAccounts();
-  const account = accounts.find((item) => item.id === accountId);
-  if (!account) throw new Error("Your local account could not be found.");
-  if (
-    accounts.some(
-      (item) => item.id !== accountId && item.username === validated.username,
-    )
-  ) {
-    throw new Error("This username is already taken.");
-  }
-  if (
-    validated.username !== account.username &&
-    PROFILES.some((profile) => profile.handle === validated.username)
-  ) {
-    throw new Error("This username is reserved for a demo profile.");
-  }
-
-  const updatedAccount: StoredAccount = { ...account, ...validated };
-  saveAccounts(
-    accounts.map((item) => (item.id === accountId ? updatedAccount : item)),
-  );
-  notifyAuthChange();
-  return toAuthUser(updatedAccount);
-}
-
-export function logoutUser() {
-  window.localStorage.removeItem(SESSION_KEY);
-  notifyAuthChange();
+/** The signed-in user, for code outside React (socialStore). */
+export function getStoredAuthUser(): AuthUser | null {
+  return snapshot.user;
 }
 
 export function subscribeAuth(listener: () => void) {
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key !== USERS_KEY && event.key !== SESSION_KEY) return;
-    authSnapshot = null;
-    listener();
-  };
-  window.addEventListener("storage", handleStorage);
-  window.addEventListener(AUTH_CHANGE_EVENT, listener);
-
+  listeners.add(listener);
+  // The first subscriber, after hydration, asks the API who is signed in
+  if (!sessionRequested) {
+    sessionRequested = true;
+    void loadSession();
+  }
   return () => {
-    window.removeEventListener("storage", handleStorage);
-    window.removeEventListener(AUTH_CHANGE_EVENT, listener);
+    listeners.delete(listener);
   };
+}
+
+/**
+ * Sign In With Solana: the API sends a message, the wallet signs it, and the
+ * API checks the signature and sets the session cookie. The first sign-in
+ * creates the account; `pendingWallet` is then set until the profile is completed.
+ */
+export async function signInWithWallet(wallet: string, signMessage: SignMessage) {
+  const challenge = await apiRequest<SignInChallenge>("/auth/nonce", {
+    method: "POST",
+    body: { wallet },
+  });
+  const signature = await signMessage(new TextEncoder().encode(challenge.message));
+  const account = await apiRequest<ApiAccount>("/auth/verify", {
+    method: "POST",
+    body: { wallet, nonce: challenge.nonce, signature: bs58.encode(signature) },
+  });
+  setAccount(account);
+  return snapshot;
+}
+
+/** Sets the username, name and bio (also completes a new account's profile). */
+export async function updateAccountProfile(input: ProfileUpdateInput) {
+  const account = await apiRequest<ApiAccount>("/me", {
+    method: "PATCH",
+    body: {
+      username: input.username,
+      display_name: input.displayName,
+      bio: input.bio,
+    },
+  });
+  setAccount(account);
+  if (!snapshot.user) throw new Error("The profile could not be saved.");
+  return snapshot.user;
+}
+
+export async function logoutUser() {
+  try {
+    await apiRequest("/auth/logout", { method: "POST" });
+  } catch (error) {
+    // Signed out locally even if the API is unreachable; the cookie then expires
+    console.error("Could not end the session on the API:", error);
+  }
+  setAccount(null);
 }
