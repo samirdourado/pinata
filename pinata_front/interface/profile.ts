@@ -1,18 +1,8 @@
 export interface iProfile {
-  name: string;
-  handle: string;
-  avatar: string;
+  wallet: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
   bio: string;
-  memberSince: string;
-  pinataTargetSol: number;
-  pinataStartedAt?: string;
-}
-
-export interface iProfileWinner {
-  id: string;
-  name: string;
-  handle: string;
-  avatar: string;
-  prizeSol: number;
   createdAt: string;
 }

@@ -18,6 +18,8 @@ use crate::{
 };
 
 const PAGE_SIZE: i64 = 20;
+/// Comments shown on each feed card
+const COMMENT_PREVIEWS: i64 = 2;
 
 #[derive(Serialize)]
 pub struct PostView {
@@ -32,6 +34,9 @@ pub struct PostView {
     pub comment_count: i64,
     /// Sum of the confirmed comment payments
     pub comments_lamports: i64,
+    /// Feed only: the newest confirmed comments, for the card preview
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_comments: Vec<CommentView>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -62,6 +67,7 @@ impl From<PostRow> for PostView {
             my_vote: row.my_vote,
             comment_count: row.comment_count,
             comments_lamports: row.comments_lamports,
+            recent_comments: Vec::new(),
         }
     }
 }
@@ -108,7 +114,17 @@ pub async fn list(
         .bind(query.limit.unwrap_or(PAGE_SIZE).clamp(1, 100))
         .fetch_all(&state.db)
         .await?;
-    Ok(Json(rows.into_iter().map(Into::into).collect()))
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let mut previews = comments::recent_for_posts(&state, &ids, COMMENT_PREVIEWS).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| {
+                let mut post = PostView::from(row);
+                post.recent_comments = previews.remove(&post.id).unwrap_or_default();
+                post
+            })
+            .collect(),
+    ))
 }
 
 async fn find(state: &AppState, viewer: Option<Uuid>, id: Uuid) -> ApiResult<PostView> {
@@ -128,7 +144,7 @@ async fn find(state: &AppState, viewer: Option<Uuid>, id: Uuid) -> ApiResult<Pos
 pub struct PostDetail {
     #[serde(flatten)]
     pub post: PostView,
-    /// Confirmed comments, oldest first
+    /// Confirmed comments, newest first
     pub comments: Vec<CommentView>,
 }
 

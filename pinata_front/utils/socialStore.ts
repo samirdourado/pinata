@@ -1,323 +1,462 @@
-import { INITIAL_POSTS, PROFILE_WINNERS, PROFILES, CURRENT_USER_HANDLE } from "@/data/mockData";
+import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { WalletAdapterProps } from "@solana/wallet-adapter-base";
+import { iAuthor } from "@/interface/author";
 import { iComment } from "@/interface/comment";
+import { iPinataPage, iRules } from "@/interface/pinata";
 import { iPost } from "@/interface/post";
-import { iProfile, iProfileWinner } from "@/interface/profile";
-import { authUserToProfile, getStoredAuthUser } from "@/utils/authStore";
-import { formatRelativeTime } from "@/utils/formatRelativeTime";
-import {
-  getPostPinataSol,
-  getProfilePinataSol,
-  getValidComments,
-  MIN_COMMENT_SOL,
-} from "@/utils/pinata";
+import { iProfile } from "@/interface/profile";
+import { apiRequest, ApiError } from "@/utils/apiClient";
+import { ApiPayment, buildPayCommentInstruction } from "@/utils/commentPayment";
 
-type Vote = "up" | "down";
+// ----- API shapes (snake_case, as pinata_back/api returns them) -----
 
-interface SocialState {
-  posts: iPost[];
-  votes: Record<string, Vote>;
-  profiles: iProfile[];
-  profileWinners: Record<string, iProfileWinner[]>;
+interface ApiAuthor {
+  wallet: string;
+  username: string | null;
+  display_name: string | null;
+  avatar_url: string;
 }
 
-const STORAGE_KEY = "pinata-social-state-v2";
+interface ApiComment {
+  id: string;
+  post_id: string;
+  content: string;
+  amount_lamports: number;
+  tx_signature: string | null;
+  created_at: string;
+  author: ApiAuthor;
+}
 
-const initialState: SocialState = {
-  posts: INITIAL_POSTS.map((post) => ({
-    ...post,
-    pinataPoolSol: getPostPinataSol(post),
-  })),
-  votes: {},
-  profiles: PROFILES,
-  profileWinners: PROFILE_WINNERS,
+interface ApiPost {
+  id: string;
+  content: string;
+  created_at: string;
+  author: ApiAuthor;
+  likes: number;
+  dislikes: number;
+  my_vote: 1 | -1 | null;
+  comment_count: number;
+  comments_lamports: number;
+  /** Feed only */
+  recent_comments?: ApiComment[];
+}
+
+interface ApiPostDetail extends ApiPost {
+  comments: ApiComment[];
+}
+
+interface ApiProfile {
+  wallet: string;
+  username: string;
+  display_name: string;
+  avatar_url: string;
+  bio: string;
+  created_at: string;
+}
+
+interface ApiPinataPage {
+  active: {
+    address: string;
+    round: number;
+    status: "open" | "drawing" | "drawn";
+    target_lamports: number;
+    threshold_bps: number;
+    threshold_lamports: number;
+    prize_lamports: number;
+    ticket_count: number;
+  } | null;
+  winners: {
+    kind: "creator" | "platform";
+    prize_lamports: number;
+    tx_signature: string | null;
+    won_at: string;
+    winner: ApiAuthor;
+  }[];
+}
+
+interface ApiRules {
+  min_comment_lamports: number;
+  creator_bps: number;
+  creator_pinata_bps: number;
+  platform_pool_bps: number;
+  platform_bps: number;
+}
+
+interface ApiVoteResult {
+  likes: number;
+  dislikes: number;
+  my_vote: 1 | -1 | null;
+}
+
+const toAuthor = (author: ApiAuthor): iAuthor => ({
+  wallet: author.wallet,
+  username: author.username,
+  displayName: author.display_name,
+  avatarUrl: author.avatar_url,
+});
+
+const toComment = (comment: ApiComment): iComment => ({
+  id: comment.id,
+  postId: comment.post_id,
+  content: comment.content,
+  amountLamports: comment.amount_lamports,
+  createdAt: comment.created_at,
+  txSignature: comment.tx_signature,
+  author: toAuthor(comment.author),
+});
+
+function toPost(post: ApiPost, comments: ApiComment[], hasAllComments: boolean): iPost {
+  return {
+    id: post.id,
+    content: post.content,
+    createdAt: post.created_at,
+    author: toAuthor(post.author),
+    likes: post.likes,
+    dislikes: post.dislikes,
+    myVote: post.my_vote,
+    commentCount: post.comment_count,
+    commentsLamports: post.comments_lamports,
+    comments: comments.map(toComment),
+    hasAllComments,
+  };
+}
+
+// ----- Store -----
+
+export interface SocialState {
+  /** Every post loaded so far, by id, so a vote or comment shows up in every view */
+  posts: Record<string, iPost>;
+  /** Feed order (newest first); null until loaded */
+  feed: string[] | null;
+  /** Post ids of each author, newest first */
+  authorPosts: Record<string, string[]>;
+  /** null: no such profile */
+  profiles: Record<string, iProfile | null>;
+  pinatas: Record<string, iPinataPage>;
+  /** Comments paid by each account */
+  userComments: Record<string, iComment[]>;
+  rules: iRules | null;
+  /** Load errors, by resource key */
+  errors: Record<string, string>;
+}
+
+const EMPTY_STATE: SocialState = {
+  posts: {},
+  feed: null,
+  authorPosts: {},
+  profiles: {},
+  pinatas: {},
+  userComments: {},
+  rules: null,
+  errors: {},
 };
 
-function parseStoredState(value: string | null): SocialState {
-  if (!value) return initialState;
-  try {
-    const parsed = JSON.parse(value) as Partial<SocialState>;
-    return {
-      posts: Array.isArray(parsed.posts) ? parsed.posts : INITIAL_POSTS,
-      votes: parsed.votes ?? {},
-      profiles: Array.isArray(parsed.profiles) ? parsed.profiles : PROFILES,
-      profileWinners: parsed.profileWinners ?? PROFILE_WINNERS,
-    };
-  } catch {
-    return initialState;
-  }
-}
+const FEED_SIZE = 100;
 
-let state =
-  typeof window === "undefined"
-    ? initialState
-    : parseStoredState(window.localStorage.getItem(STORAGE_KEY));
+let state = EMPTY_STATE;
 const listeners = new Set<() => void>();
+/** Resources already requested since the last reset */
+const requested = new Set<string>();
+/** Bumped by resetSocial, so answers to requests made before it are dropped */
+let generation = 0;
 
-function publish(nextState: SocialState) {
-  state = nextState;
-  try {
-    window.localStorage.setItem(STORAGE_KEY! , JSON.stringify(state));
-  } catch {
-  }
+function publish(next: SocialState) {
+  state = next;
   listeners.forEach((listener) => listener());
 }
 
-export function upsertProfile(profile: iProfile) {
-  const existing = state.profiles.find((item) => item.handle === profile.handle);
-  if (
-    existing &&
-    existing.name === profile.name &&
-    existing.avatar === profile.avatar &&
-    existing.bio === profile.bio &&
-    existing.memberSince === profile.memberSince
-  ) {
-    return;
+/** Merges posts into the store. A feed preview never replaces a post's full comment list. */
+function withPosts(current: SocialState, posts: iPost[]) {
+  const merged = { ...current.posts };
+  for (const post of posts) {
+    const existing = merged[post.id];
+    merged[post.id] =
+      !post.hasAllComments && existing?.hasAllComments
+        ? { ...post, comments: existing.comments, hasAllComments: true }
+        : post;
   }
-
-  publish({
-    ...state,
-    profiles: existing
-      ? state.profiles.map((item) =>
-          item.handle === profile.handle
-            ? { ...profile, pinataStartedAt: item.pinataStartedAt }
-            : item,
-        )
-      : [...state.profiles, profile],
-  });
+  return merged;
 }
 
-export function updateSocialProfile(profile: iProfile, previousHandle: string) {
-  const previousProfile = state.profiles.find(
-    (item) => item.handle === previousHandle,
-  );
-  const profiles = state.profiles.filter(
-    (item) => item.handle !== previousHandle && item.handle !== profile.handle,
-  );
-  const profileWinners: Record<string, iProfileWinner[]> = {};
-
-  for (const [handle, winners] of Object.entries(state.profileWinners)) {
-    profileWinners[handle === previousHandle ? profile.handle : handle] =
-      winners.map((winner) =>
-        winner.handle === previousHandle
-          ? { ...winner, handle: profile.handle, name: profile.name, avatar: profile.avatar }
-          : winner,
-      );
-  }
-
-  publish({
-    ...state,
-    profiles: [
-      ...profiles,
-      {
-        ...profile,
-        pinataStartedAt: previousProfile?.pinataStartedAt,
-      },
-    ],
-    posts: state.posts.map((post) => ({
-      ...post,
-      ...(post.handle === previousHandle
-        ? { handle: profile.handle, author: profile.name, avatar: profile.avatar }
-        : {}),
-      comments: post.comments.map((comment) =>
-        comment.handle === previousHandle
-          ? {
-              ...comment,
-              handle: profile.handle,
-              author: profile.name,
-              avatar: profile.avatar,
-            }
-          : comment,
-      ),
-    })),
-    profileWinners,
-  });
-}
-
-function getCurrentAuthor() {
-  const user = getStoredAuthUser();
-  const handle = user?.username ?? CURRENT_USER_HANDLE;
-  const profile = state.profiles.find((item) => item.handle === handle);
-  return {
-    handle,
-    profile: profile ?? (user ? authUserToProfile(user) : undefined),
-  };
+/** Requests a resource once (until the next reset) and records a failure under its key. */
+function load(key: string, run: () => Promise<(current: SocialState) => SocialState>) {
+  if (requested.has(key)) return;
+  requested.add(key);
+  const startedIn = generation;
+  run()
+    .then((update) => {
+      if (startedIn === generation) publish(update(state));
+    })
+    .catch((error: unknown) => {
+      if (startedIn !== generation) return;
+      const message = error instanceof Error ? error.message : "Could not load the data.";
+      publish({ ...state, errors: { ...state.errors, [key]: message } });
+    });
 }
 
 export function getSocialSnapshot() {
   return state;
 }
 
-export function getInitialSocialSnapshot() {
-  return initialState;
+/** The server renders the loading state; the API is only called from the browser. */
+export function getServerSocialSnapshot() {
+  return EMPTY_STATE;
 }
 
 export function subscribeSocial(listener: () => void) {
   listeners.add(listener);
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY) return;
-    state = parseStoredState(event.newValue);
-    listeners.forEach((notify) => notify());
-  };
-  window.addEventListener("storage", handleStorage);
-
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", handleStorage);
   };
 }
 
-export function vote(postId: string, direction: Vote) {
-  const previousVote = state.votes[postId];
-  const nextVote = previousVote === direction ? undefined : direction;
-  const votes = { ...state.votes };
-  if (nextVote) votes[postId] = nextVote;
-  else delete votes[postId];
-
-  publish({
-    ...state,
-    votes,
-    posts: state.posts.map((post) => {
-      if (post.id !== postId) return post;
-      return {
-        ...post,
-        likes:
-          post.likes +
-          (previousVote === "up" ? -1 : 0) +
-          (nextVote === "up" ? 1 : 0),
-        dislikes:
-          post.dislikes +
-          (previousVote === "down" ? -1 : 0) +
-          (nextVote === "down" ? 1 : 0),
-        voteUpdatedAt: Date.now(),
-      };
-    }),
-  });
+/** Drops everything loaded, for example when the session changes (votes are per account). */
+export function resetSocial() {
+  generation += 1;
+  requested.clear();
+  publish(EMPTY_STATE);
 }
 
-export function createPost(content: string) {
-  const trimmedContent = content.trim();
-  if (!trimmedContent) return;
+// ----- Loaders (safe to call on every render: each runs once) -----
 
-  const { handle, profile: author } = getCurrentAuthor();
-  const createdAt = new Date().toISOString();
-  const newPost: iPost = {
-    id: `post-${crypto.randomUUID()}`,
-    author: author?.name ?? "Samir Dourado",
-    handle,
-    avatar:
-      author?.avatar ?? "https://api.dicebear.com/7.x/bottts/svg?seed=Samir",
-    content: trimmedContent,
-    likes: 1,
-    dislikes: 0,
-    commentFeeSol: 0.005,
-    pinataPoolSol: 0,
-    comments: [],
-    createdAt: formatRelativeTime(createdAt),
-    voteUpdatedAt: Date.now(),
-  };
-
-  publish({
-    ...state,
-    posts: [newPost, ...state.posts],
-  });
-}
-
-export function addComment(postId: string, content: string) {
-  return addPaidComment(postId, content, MIN_COMMENT_SOL);
-}
-
-export function addPaidComment(
-  postId: string,
-  content: string,
-  paidAmountSol: number,
-) {
-  const post = state.posts.find((item) => item.id === postId);
-  if (
-    !post ||
-    !content.trim() ||
-    !Number.isFinite(paidAmountSol) ||
-    paidAmountSol < MIN_COMMENT_SOL
-  ) {
-    return;
-  }
-
-  const { handle, profile: author } = getCurrentAuthor();
-  const createdAt = new Date().toISOString();
-  const comment: iComment = {
-    id: `comment-${crypto.randomUUID()}`,
-    author: author?.name ?? "Samir Dourado",
-    handle,
-    avatar:
-      author?.avatar ?? "https://api.dicebear.com/7.x/bottts/svg?seed=Samir",
-    content: content.trim(),
-    paidAmountSol,
-    createdAt,
-    timestamp: formatRelativeTime(createdAt),
-  };
-
-  publish({
-    ...state,
-    posts: state.posts.map((item) =>
-      item.id === postId
-        ? {
-            ...item,
-            comments: [comment, ...item.comments],
-            pinataPoolSol: getPostPinataSol({
-              ...item,
-              comments: [comment, ...item.comments],
-            }),
-          }
-        : item,
-    ),
-  });
-}
-
-export function popProfilePinata(handle: string) {
-  const profile = state.profiles.find((item) => item.handle === handle);
-  if (!profile) return null;
-  const balanceSol = getProfilePinataSol(profile, state.posts);
-  if (balanceSol < profile.pinataTargetSol * 0.6) return null;
-
-  const eligibleCommenters = getValidComments(
-    state.posts,
-    handle,
-    profile.pinataStartedAt,
-  )
-    .filter((comment) => {
-      const commenterHandle =
-        comment.handle ??
-        state.profiles.find((item) => item.name === comment.author)?.handle;
-      return commenterHandle !== handle;
+export function ensureFeed() {
+  load("feed", async () => {
+    const posts = await apiRequest<ApiPost[]>(`/posts?limit=${FEED_SIZE}`);
+    const loaded = posts.map((post) => toPost(post, post.recent_comments ?? [], false));
+    return (current) => ({
+      ...current,
+      posts: withPosts(current, loaded),
+      feed: loaded.map((post) => post.id),
     });
-  if (eligibleCommenters.length === 0) return null;
+  });
+}
 
-  const winnerComment =
-    eligibleCommenters[Math.floor(Math.random() * eligibleCommenters.length)];
-  const winnerProfile = state.profiles.find(
-    (item) =>
-      item.handle === winnerComment.handle || item.name === winnerComment.author,
-  );
-  const winner: iProfileWinner = {
-    id: `winner-${crypto.randomUUID()}`,
-    name: winnerProfile?.name ?? winnerComment.author,
-    handle: winnerProfile?.handle ?? winnerComment.handle ?? "commenter",
-    avatar: winnerProfile?.avatar ?? winnerComment.avatar,
-    prizeSol: balanceSol,
-    createdAt: new Date().toISOString(),
-  };
+export function ensurePost(id: string) {
+  load(`post:${id}`, async () => {
+    const post = await apiRequest<ApiPostDetail>(`/posts/${id}`);
+    return (current) => ({
+      ...current,
+      posts: withPosts(current, [toPost(post, post.comments, true)]),
+    });
+  });
+}
 
+export function ensureAuthorPosts(username: string) {
+  load(`author:${username}`, async () => {
+    const posts = await apiRequest<ApiPost[]>(
+      `/posts?author=${encodeURIComponent(username)}&limit=${FEED_SIZE}`,
+    );
+    const loaded = posts.map((post) => toPost(post, post.recent_comments ?? [], false));
+    return (current) => ({
+      ...current,
+      posts: withPosts(current, loaded),
+      authorPosts: { ...current.authorPosts, [username]: loaded.map((post) => post.id) },
+    });
+  });
+}
+
+export function ensureProfile(username: string) {
+  load(`profile:${username}`, async () => {
+    let profile: iProfile | null = null;
+    try {
+      const data = await apiRequest<ApiProfile>(`/users/${encodeURIComponent(username)}`);
+      profile = {
+        wallet: data.wallet,
+        username: data.username,
+        displayName: data.display_name,
+        avatarUrl: data.avatar_url,
+        bio: data.bio,
+        createdAt: data.created_at,
+      };
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    }
+    return (current) => ({ ...current, profiles: { ...current.profiles, [username]: profile } });
+  });
+}
+
+export function ensurePinataPage(username: string) {
+  load(`pinata:${username}`, async () => {
+    const data = await apiRequest<ApiPinataPage>(`/users/${encodeURIComponent(username)}/pinata`);
+    const page: iPinataPage = {
+      active: data.active && {
+        address: data.active.address,
+        round: data.active.round,
+        status: data.active.status,
+        targetLamports: data.active.target_lamports,
+        thresholdBps: data.active.threshold_bps,
+        thresholdLamports: data.active.threshold_lamports,
+        prizeLamports: data.active.prize_lamports,
+        ticketCount: data.active.ticket_count,
+      },
+      winners: data.winners.map((winner) => ({
+        kind: winner.kind,
+        prizeLamports: winner.prize_lamports,
+        txSignature: winner.tx_signature,
+        wonAt: winner.won_at,
+        winner: toAuthor(winner.winner),
+      })),
+    };
+    return (current) => ({ ...current, pinatas: { ...current.pinatas, [username]: page } });
+  });
+}
+
+export function ensureUserComments(username: string) {
+  load(`comments:${username}`, async () => {
+    const comments = await apiRequest<ApiComment[]>(
+      `/users/${encodeURIComponent(username)}/comments`,
+    );
+    return (current) => ({
+      ...current,
+      userComments: { ...current.userComments, [username]: comments.map(toComment) },
+    });
+  });
+}
+
+export function ensureRules() {
+  load("rules", async () => {
+    const rules = await apiRequest<ApiRules>("/pinatas/rules");
+    return (current) => ({
+      ...current,
+      rules: {
+        minCommentLamports: rules.min_comment_lamports,
+        creatorBps: rules.creator_bps,
+        creatorPinataBps: rules.creator_pinata_bps,
+        platformPoolBps: rules.platform_pool_bps,
+        platformBps: rules.platform_bps,
+      },
+    });
+  });
+}
+
+// ----- Actions -----
+
+/** Publishes a post (needs a signed-in account with a profile). */
+export async function createPost(content: string) {
+  const data = await apiRequest<ApiPost>("/posts", { method: "POST", body: { content } });
+  const post = toPost(data, [], true);
+  const author = post.author.username;
   publish({
     ...state,
-    profiles: state.profiles.map((item) =>
-      item.handle === handle
-        ? { ...item, pinataStartedAt: winner.createdAt }
-        : item,
-    ),
-    profileWinners: {
-      ...state.profileWinners,
-      [handle]: [winner, ...(state.profileWinners[handle] ?? [])].slice(0, 5),
+    posts: withPosts(state, [post]),
+    feed: state.feed && [post.id, ...state.feed],
+    authorPosts:
+      author && state.authorPosts[author]
+        ? { ...state.authorPosts, [author]: [post.id, ...state.authorPosts[author]] }
+        : state.authorPosts,
+  });
+  return post;
+}
+
+/** Likes (1) or dislikes (-1); repeating the same vote removes it. */
+export async function votePost(postId: string, value: 1 | -1) {
+  const post = state.posts[postId];
+  const result = await apiRequest<ApiVoteResult>(`/posts/${postId}/vote`, {
+    method: "POST",
+    body: { value: post?.myVote === value ? 0 : value },
+  });
+  const current = state.posts[postId];
+  if (!current) return;
+  publish({
+    ...state,
+    posts: {
+      ...state.posts,
+      [postId]: {
+        ...current,
+        likes: result.likes,
+        dislikes: result.dislikes,
+        myVote: result.my_vote,
+      },
     },
   });
+}
 
-  return winner;
+interface CommentIntent {
+  comment: ApiComment;
+  payment: ApiPayment;
+}
+
+interface PaidCommentInput {
+  postId: string;
+  content: string;
+  amountLamports: number;
+  wallet: PublicKey;
+  connection: Connection;
+  sendTransaction: WalletAdapterProps["sendTransaction"];
+  /** Reports each step, for the button label */
+  onStep?: (step: "preparing" | "signing" | "confirming") => void;
+}
+
+/**
+ * A paid comment, end to end:
+ * 1. the API saves it as pending and returns the payment's accounts;
+ * 2. the wallet signs and sends `pay_comment`, with the comment id inside;
+ * 3. once Solana confirms it, the API checks the transaction and publishes the comment.
+ */
+export async function addPaidComment({
+  postId,
+  content,
+  amountLamports,
+  wallet,
+  connection,
+  sendTransaction,
+  onStep,
+}: PaidCommentInput) {
+  onStep?.("preparing");
+  const intent = await apiRequest<CommentIntent>(`/posts/${postId}/comments`, {
+    method: "POST",
+    body: { wallet: wallet.toBase58(), content, amount_lamports: amountLamports },
+  });
+
+  onStep?.("signing");
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const transaction = new Transaction({ feePayer: wallet, blockhash, lastValidBlockHeight }).add(
+    buildPayCommentInstruction(intent.payment),
+  );
+  const signature = await sendTransaction(transaction, connection);
+
+  onStep?.("confirming");
+  const confirmation = await connection.confirmTransaction(
+    { signature, blockhash, lastValidBlockHeight },
+    "confirmed",
+  );
+  if (confirmation.value.err) {
+    throw new Error("The payment failed on Solana, so the comment was not published.");
+  }
+  const comment = toComment(
+    await apiRequest<ApiComment>(`/comments/${intent.comment.id}/confirm`, {
+      method: "POST",
+      body: { signature },
+    }),
+  );
+
+  const post = state.posts[postId];
+  const commenter = comment.author.username;
+  // The author's Piñata prize changed on-chain: load it again when shown
+  const creator = post?.author.username;
+  const pinatas = { ...state.pinatas };
+  if (creator) {
+    delete pinatas[creator];
+    requested.delete(`pinata:${creator}`);
+  }
+  publish({
+    ...state,
+    pinatas,
+    posts: post
+      ? {
+          ...state.posts,
+          [postId]: {
+            ...post,
+            comments: [comment, ...post.comments],
+            commentCount: post.commentCount + 1,
+            commentsLamports: post.commentsLamports + comment.amountLamports,
+          },
+        }
+      : state.posts,
+    userComments:
+      commenter && state.userComments[commenter]
+        ? { ...state.userComments, [commenter]: [comment, ...state.userComments[commenter]] }
+        : state.userComments,
+  });
+  return comment;
 }

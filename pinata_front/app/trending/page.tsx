@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { PostCard } from "@/components/PostCard";
-import { useSocial } from "@/components/SocialProvider";
+import { FeedPosts } from "@/components/FeedPosts";
+import { useFeed } from "@/components/SocialProvider";
 import { PostSort, sortPosts } from "@/utils/sortPosts";
 
 export default function TrendingPage() {
-  const { posts } = useSocial();
+  const { posts, error } = useFeed();
   const [sort, setSort] = useState<PostSort>("score");
-  const trendingPosts = sortPosts(posts, sort);
+  const trendingPosts = posts ? sortPosts(posts, sort) : null;
 
   return (
     <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-4 py-6 sm:px-8 xl:px-0">
@@ -31,15 +31,13 @@ export default function TrendingPage() {
             <option value="downvotes">Most downvotes</option>
             <option value="comments-most">Most comments</option>
             <option value="comments-least">Fewest comments</option>
-            <option value="pinata-full">Fullest Piñatas</option>
-            <option value="pinata-empty">Emptiest Piñatas</option>
+            <option value="paid-most">Most SOL paid</option>
+            <option value="paid-least">Least SOL paid</option>
           </select>
         </label>
       </header>
       <section aria-label="Trending posts" className="space-y-4">
-        {trendingPosts.map((post) => (
-          <PostCard key={post.id} post={post} />
-        ))}
+        <FeedPosts posts={trendingPosts} error={error} />
       </section>
     </main>
   );

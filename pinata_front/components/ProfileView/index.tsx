@@ -3,25 +3,23 @@
 import { FormEvent, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { PostCard } from "@/components/PostCard";
-import { PinataProgress } from "@/components/PinataProgress";
+import { CreatorPinataStatus } from "@/components/CreatorPinataStatus";
+import { FeedPosts } from "@/components/FeedPosts";
 import { useAuth } from "@/components/AuthProvider";
-import { useSocial } from "@/components/SocialProvider";
+import { useAuthorPosts } from "@/components/SocialProvider";
 import { iProfile } from "@/interface/profile";
-import { getProfilePinataSol } from "@/utils/pinata";
 import { ProfileUpdateInput, profileUpdateSchema } from "@/utils/authStore";
+import { createPost } from "@/utils/socialStore";
 import { shortenAddress } from "@/utils/solana";
 import { sortPosts } from "@/utils/sortPosts";
 
-export const ProfileView = ({
-  profile: fallbackProfile,
-}: {
-  profile: iProfile;
-}) => {
+export const ProfileView = ({ profile }: { profile: iProfile }) => {
   const router = useRouter();
   const { user, updateProfile } = useAuth();
-  const { posts: allPosts, profiles, createPost } = useSocial();
+  const { posts: authorPosts, error: postsError } = useAuthorPosts(profile.username);
   const [postDraft, setPostDraft] = useState("");
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [postError, setPostError] = useState("");
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [profileDraft, setProfileDraft] = useState<ProfileUpdateInput>({
@@ -31,27 +29,26 @@ export const ProfileView = ({
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
-  const profile =
-    profiles.find((entry) => entry.handle === fallbackProfile.handle) ??
-    fallbackProfile;
-  const posts = sortPosts(
-    allPosts.filter((post) => post.handle === profile.handle),
-    "score",
-  );
-  const isOwnProfile = Boolean(user && profile.handle === user.username);
-  const balanceSol = getProfilePinataSol(profile, allPosts);
-  const balancePercent = Math.min(
-    (balanceSol / profile.pinataTargetSol) * 100,
-    100,
-  );
-  const canPop = balanceSol >= profile.pinataTargetSol * 0.6;
-  const percentToMinimum = Math.max(0, Math.ceil(60 - balancePercent));
+  const posts = authorPosts && sortPosts(authorPosts, "score");
+  const isOwnProfile = Boolean(user && profile.username === user.username);
+  const memberSince = new Date(profile.createdAt).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
 
-  const handleCreatePost = (event: FormEvent<HTMLFormElement>) => {
+  const handleCreatePost = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!postDraft.trim()) return;
-    createPost(postDraft);
-    setPostDraft("");
+    if (!postDraft.trim() || isPublishing) return;
+    setPostError("");
+    setIsPublishing(true);
+    try {
+      await createPost(postDraft.trim());
+      setPostDraft("");
+    } catch (error) {
+      setPostError(error instanceof Error ? error.message : "Could not publish the post.");
+    } finally {
+      setIsPublishing(false);
+    }
   };
 
   const startEditing = () => {
@@ -104,20 +101,20 @@ export const ProfileView = ({
       <section className="rounded-2xl border border-card-border bg-card p-5 shadow-sm sm:p-7">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
           <img
-            src={profile.avatar}
-            alt={profile.name}
+            src={profile.avatarUrl}
+            alt={profile.displayName}
             className="h-20 w-20 rounded-full border border-card-border bg-background"
           />
           <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-black text-foreground">
-              {profile.name}
+              {profile.displayName}
             </h1>
-            <p className="mt-0.5 text-sm text-muted">@{profile.handle}</p>
+            <p className="mt-0.5 text-sm text-muted">@{profile.username}</p>
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-foreground">
               {profile.bio}
             </p>
             <p className="mt-2 text-xs text-muted">
-              Joined Pinata in {profile.memberSince}
+              Joined Pinata in {memberSince}
             </p>
             {isOwnProfile && user && (
               <p className="mt-1 text-xs text-muted">
@@ -143,26 +140,11 @@ export const ProfileView = ({
                   height={34}
                   className="h-8.5 w-8.5 shrink-0"
                 />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                    <span className="text-foreground">User Piñata</span>
-                    <span className="shrink-0 text-primary">
-                      {balanceSol.toFixed(2)} /{" "}
-                      {profile.pinataTargetSol.toFixed(2)} SOL
-                    </span>
-                  </div>
-                  <PinataProgress
-                    valueSol={balanceSol}
-                    targetSol={profile.pinataTargetSol}
-                    className="mt-2"
-                  />
-                </div>
+                <span className="text-xs font-semibold text-foreground">User Piñata</span>
               </div>
-              <p className="mt-2 text-[11px] text-muted">
-                {canPop
-                  ? "The Piñata can be burst at any time."
-                  : `Need ${percentToMinimum}% more to unlock the pinata burst.`}
-              </p>
+              <div className="mt-2">
+                <CreatorPinataStatus username={profile.username} />
+              </div>
             </div>
           )}
         </div>
@@ -304,16 +286,10 @@ export const ProfileView = ({
           <div className="flex items-end justify-between gap-4">
             <h2 className="text-lg font-bold text-foreground">Posts</h2>
             <span className="text-xs text-muted">
-              {posts.length} {posts.length === 1 ? "post" : "posts"}
+              {posts && `${posts.length} ${posts.length === 1 ? "post" : "posts"}`}
             </span>
           </div>
-          {posts.length ? (
-            posts.map((post) => <PostCard key={post.id} post={post} />)
-          ) : (
-            <div className="rounded-xl border border-dashed border-card-border px-5 py-10 text-center text-sm text-muted">
-              No posts here yet.
-            </div>
-          )}
+          <FeedPosts posts={posts} error={postsError} emptyMessage="No posts here yet." />
         </section>
 
         {isOwnProfile && (
@@ -331,16 +307,23 @@ export const ProfileView = ({
                 value={postDraft}
                 onChange={(event) => setPostDraft(event.target.value)}
                 rows={4}
+                maxLength={1000}
+                disabled={isPublishing}
                 placeholder="Share something with the community..."
                 className="w-full resize-none rounded-xl border border-card-border bg-background px-3 py-2.5 text-sm text-foreground placeholder-muted focus:border-primary focus:outline-none"
               />
+              {postError && (
+                <p role="alert" className="mt-2 text-xs text-red-500">
+                  {postError}
+                </p>
+              )}
               <div className="mt-3 flex justify-end">
                 <button
                   type="submit"
-                  disabled={!postDraft.trim()}
+                  disabled={!postDraft.trim() || isPublishing}
                   className="rounded-xl bg-primary px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Publish
+                  {isPublishing ? "Publishing..." : "Publish"}
                 </button>
               </div>
             </form>
