@@ -33,7 +33,7 @@ export const WalletStatusCard = () => {
         : `${detectedNames.length} compatible wallets detected`;
     detail = user
       ? "Click Connect Wallet at the top to use it."
-      : "Sign in and click Connect Wallet to use it.";
+      : "Click Sign in at the top to sign in with it.";
     statusClassName = "bg-success";
   } else if (isHydrated) {
     title = "No compatible wallet detected";

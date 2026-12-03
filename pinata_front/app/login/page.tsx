@@ -1,5 +1,5 @@
-import { AuthForm } from "@/components/AuthForm";
+import { WalletSignIn } from "@/components/WalletSignIn";
 
 export default function LoginPage() {
-  return <AuthForm mode="login" />;
+  return <WalletSignIn />;
 }

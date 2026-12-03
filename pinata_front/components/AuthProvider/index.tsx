@@ -1,17 +1,15 @@
 "use client";
 
-import { ReactNode, useEffect, useSyncExternalStore } from "react";
+import { ReactNode, useCallback, useEffect, useSyncExternalStore } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
 import {
-  LoginInput,
-  loginUser,
-  logoutUser,
-  registerUser,
-  RegistrationInput,
   subscribeAuth,
   getAuthSnapshot,
   getServerAuthSnapshot,
   authUserToProfile,
+  logoutUser,
   ProfileUpdateInput,
+  signInWithWallet,
   updateAccountProfile,
 } from "@/utils/authStore";
 import { updateSocialProfile, upsertProfile } from "@/utils/socialStore";
@@ -24,33 +22,36 @@ function useAuthSnapshot() {
   );
 }
 
-async function login(input: LoginInput) {
-  const user = await loginUser(input);
-  upsertProfile(authUserToProfile(user));
-  return user;
-}
-
-async function register(input: RegistrationInput) {
-  const user = await registerUser(input);
-  upsertProfile(authUserToProfile(user));
-  return user;
-}
-
 async function updateProfile(input: ProfileUpdateInput) {
-  const currentUser = getAuthSnapshot().user;
-  if (!currentUser) throw new Error("Sign in to update your profile.");
-  const user = updateAccountProfile(currentUser.id, input);
-  updateSocialProfile(authUserToProfile(user), currentUser.username);
+  const previousUsername = getAuthSnapshot().user?.username;
+  const user = await updateAccountProfile(input);
+  if (previousUsername) {
+    updateSocialProfile(authUserToProfile(user), previousUsername);
+  } else {
+    upsertProfile(authUserToProfile(user));
+  }
   return user;
 }
 
-/** Keeps a social profile in sync with the signed-in account. */
+/**
+ * Keeps a social profile in sync with the signed-in account, and signs out
+ * when the connected wallet changes: with wallet sign-in, the wallet is the account.
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuthSnapshot();
+  const { user, pendingWallet } = useAuthSnapshot();
+  const { publicKey } = useWallet();
+  const sessionWallet = user?.wallet ?? pendingWallet;
+  const connectedWallet = publicKey?.toBase58();
 
   useEffect(() => {
     if (user) upsertProfile(authUserToProfile(user));
   }, [user]);
+
+  useEffect(() => {
+    if (sessionWallet && connectedWallet && connectedWallet !== sessionWallet) {
+      void logoutUser();
+    }
+  }, [connectedWallet, sessionWallet]);
 
   return <>{children}</>;
 }
@@ -61,13 +62,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
  * Suspense boundary, so its first render always matches the server HTML.
  */
 export function useAuth() {
-  const { user, isReady } = useAuthSnapshot();
+  const { user, pendingWallet, isReady } = useAuthSnapshot();
+  const { publicKey, signMessage } = useWallet();
+
+  /** Signs in with the connected wallet (it signs a message; no SOL moves). */
+  const signIn = useCallback(async () => {
+    if (!publicKey) throw new Error("Connect a wallet first.");
+    if (!signMessage) {
+      throw new Error("This wallet cannot sign messages. Try Phantom or Solflare.");
+    }
+    return signInWithWallet(publicKey.toBase58(), signMessage);
+  }, [publicKey, signMessage]);
 
   return {
     user,
+    pendingWallet,
     isReady,
-    login,
-    register,
+    signIn,
     updateProfile,
     logout: logoutUser,
   };
