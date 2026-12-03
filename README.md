@@ -18,7 +18,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Prototype status: real wallet connection, simulated payments.** The current MVP is a Next.js frontend. "Connect Wallet" connects a real Solana wallet (Phantom, Solflare, Backpack, Trust Wallet, or any other Wallet Standard wallet) through the Solana Wallet Adapter, on **Devnet**, and shows the wallet's real Devnet balance. **Comment fees, Piñata balances, and prizes are still simulated:** they are calculated locally in the browser, and the app sends no transactions yet. **Sign-in is real:** the wallet signs a free message and the Rust API (`pinata_back/api`) opens the session, with accounts in PostgreSQL. Posts and activity are still stored in the browser's `localStorage`. The on-chain program is deployed to Devnet; wiring payments to it is the next milestone (see [Roadmap](#roadmap)).
+> **Prototype status: real sign-in and real paid comments, on Devnet.** You sign in with a Solana wallet (Phantom, Solflare, Backpack, Trust Wallet, or any other Wallet Standard wallet): it signs a free message and the Rust API (`pinata_back/api`) opens the session. Posts, comments, votes, and profiles live in the API's PostgreSQL. **A paid comment is a real Devnet transaction** to the Pinata program, signed by the wallet and checked by the API before the comment is published. Opening and bursting Piñatas from the app, and the automatic draws, are the next milestones (see [Roadmap](#roadmap)).
 
 ---
 
@@ -32,7 +32,7 @@ Pinata turns each public comment into a lightweight economic action:
 
 - **Posting is free.** Anyone can start a conversation.
 - **Commenting has a tiny fee**, starting at 0.005 SOL. The commenter chooses the value. This filters spam and bots and makes every reply deliberate.
-- **The fee is shared** between the post creator, the platform, and the creator's Piñata. In the prototype, 40% of each comment fills the **Creator Piñata**.
+- **The fee is shared** on-chain: 35% to the post creator, 35% to the **Creator Piñata**, 20% to the platform Piñata, and 10% to the platform.
 - **The Creator Piñata** is a gamified prize pool on every profile. When it reaches **60%** of its target, the creator can **burst** it, and the balance goes to an eligible commenter from that round. A new round starts right after.
 - **The Platform Piñata Pool**, funded by protocol fees, runs a monthly draw for active commenters.
 
@@ -44,9 +44,9 @@ Creators earn from conversation, commenters are rewarded for showing up, and qua
 | --- | --- |
 | Sign-in with a Solana wallet (no password), profile setup on first sign-in | ✅ Working, through the API |
 | Personal dashboard (posts, paid comments, comment value, Piñata, rewards) | ✅ Working |
-| Free posts, paid comments with a chosen value (min 0.005 SOL) | ✅ Working, payment **simulated** |
+| Free posts, paid comments with a chosen value (min 0.005 SOL) | ✅ Working, paid on **Solana Devnet** |
 | Upvotes/downvotes and trending ranking | ✅ Working |
-| Creator Piñata progress, 60% threshold, burst and winner history | ✅ Working, payout **simulated** |
+| Creator Piñata progress, read from Solana | ✅ Working; opening and bursting from the app **next** |
 | Platform Piñata Pool card with monthly countdown | ✅ UI with sample data |
 | Profile editing and public profiles | ✅ Working |
 | Persistence after refresh (accounts, posts, votes, comments, Piñata history) | ✅ Working in the same browser |
@@ -56,7 +56,7 @@ Creators earn from conversation, commenters are rewarded for showing up, and qua
 
 ### Blockchain and tools
 
-- **Blockchain:** Solana Devnet. Wallets connect for real through the Solana Wallet Adapter and the app reads the wallet balance from a Devnet RPC; SOL payments are still simulated and nothing is written on-chain yet.
+- **Blockchain:** Solana Devnet. Wallets connect through the Solana Wallet Adapter; paid comments are sent to the Pinata program (Rust/Anchor) and split on-chain.
 - **Solana libraries:** `@solana/wallet-adapter-react`, `@solana/wallet-adapter-base`, `@solana/web3.js` (Wallet Standard detection, so EVM-only wallets are ignored)
 - **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4
 - **Validation:** Zod
@@ -90,7 +90,7 @@ Pinata is designed around Solana primitives, so each piece can plug into the wid
 3. ✅ Real wallet connection with Solana Wallet Adapter on Devnet (address and balance)
 4. 🚧 Anchor program: comment payments, fee split, Piñata vaults in PDAs, MagicBlock VRF draws (deployed to Devnet and tested with a real VRF draw, not wired to the frontend yet; see [pinata_back](pinata_back/README.md))
 5. ⏳ Verifiable randomness for Piñata and Platform Pool draws
-6. 🚧 API (Rust, Axum, PostgreSQL): sign-in with the wallet, posts, comments checked against their on-chain payment, votes, Piñatas and demo data (the frontend uses its wallet sign-in; posts and payments next)
+6. 🚧 API (Rust, Axum, PostgreSQL): sign-in with the wallet, posts, comments checked against their on-chain payment, votes, Piñatas and demo data (the frontend uses it for sign-in, posts, comments, votes, and paid comments)
 7. ⏳ Blinks for paid comments, USDC support
 8. ⏳ Creator pilot in Brazil, then mainnet
 
@@ -157,7 +157,7 @@ To connect a wallet, install a Solana wallet such as [Phantom](https://phantom.c
 ## 🇧🇷 Português
 
 > [!IMPORTANT]
-> **Status do protótipo: conexão de carteira real, pagamentos simulados.** O MVP atual é um frontend em Next.js. O botão "Connect Wallet" conecta uma carteira Solana de verdade (Phantom, Solflare, Backpack, Trust Wallet ou qualquer outra compatível com o Wallet Standard) pelo Solana Wallet Adapter, na **Devnet**, e mostra o saldo real da carteira na Devnet. **Taxas de comentário, saldos da Piñata e prêmios continuam simulados:** são calculados localmente no navegador, e o app ainda não envia transações. **O login é real:** a carteira assina uma mensagem grátis e a API em Rust (`pinata_back/api`) abre a sessão, com as contas no PostgreSQL. Posts e atividade ainda ficam no `localStorage` do navegador. O programa on-chain já está publicado na Devnet; ligar os pagamentos a ele é o próximo marco (veja o [Roadmap](#roadmap-1)).
+> **Status do protótipo: login real e comentários pagos de verdade, na Devnet.** Você entra com uma carteira Solana (Phantom, Solflare, Backpack, Trust Wallet ou qualquer outra compatível com o Wallet Standard): ela assina uma mensagem grátis e a API em Rust (`pinata_back/api`) abre a sessão. Posts, comentários, votos e perfis ficam no PostgreSQL da API. **Um comentário pago é uma transação real na Devnet** para o programa do Pinata, assinada pela carteira e conferida pela API antes de o comentário ser publicado. Abrir e estourar Piñatas pelo app e os sorteios automáticos são os próximos marcos (veja o [Roadmap](#roadmap-1)).
 
 ### O que é o Pinata?
 
@@ -167,7 +167,7 @@ O Pinata transforma cada comentário público em uma pequena ação econômica:
 
 - **Publicar é grátis.** Qualquer pessoa pode começar uma conversa.
 - **Comentar tem uma pequena taxa**, a partir de 0,005 SOL. Quem comenta escolhe o valor. Isso filtra spam e bots e torna cada resposta intencional.
-- **A taxa é dividida** entre o criador do post, a plataforma e a Piñata do criador. No protótipo, 40% de cada comentário vai para a **Piñata do Criador**.
+- **A taxa é dividida** on-chain: 35% para o criador do post, 35% para a **Piñata do Criador**, 20% para a Piñata da plataforma e 10% para a plataforma.
 - **A Piñata do Criador** é um prêmio gamificado em cada perfil. Quando atinge **60%** da meta, o criador pode **estourá-la**, e o saldo vai para um comentarista elegível daquela rodada. Uma nova rodada começa em seguida.
 - **O Piñata Pool da plataforma**, financiado pelas taxas do protocolo, faz um sorteio mensal entre comentaristas ativos.
 
@@ -179,9 +179,9 @@ Criadores ganham com a conversa, comentaristas são recompensados por participar
 | --- | --- |
 | Login com carteira Solana (sem senha), perfil criado no primeiro login | ✅ Funcionando, pela API |
 | Dashboard pessoal (posts, comentários pagos, valor, Piñata, recompensas) | ✅ Funcionando |
-| Posts grátis e comentários pagos com valor escolhido (mín. 0,005 SOL) | ✅ Funcionando, pagamento **simulado** |
+| Posts grátis e comentários pagos com valor escolhido (mín. 0,005 SOL) | ✅ Funcionando, pago na **Solana Devnet** |
 | Votos positivos/negativos e ranking de posts em alta | ✅ Funcionando |
-| Progresso da Piñata do Criador, limite de 60%, estouro e histórico de vencedores | ✅ Funcionando, prêmio **simulado** |
+| Progresso da Piñata do Criador, lido da Solana | ✅ Funcionando; abrir e estourar pelo app **em seguida** |
 | Card do Piñata Pool da plataforma com contagem regressiva mensal | ✅ Interface com dados de exemplo |
 | Edição de perfil e perfis públicos | ✅ Funcionando |
 | Persistência após recarregar (contas, posts, votos, comentários, histórico) | ✅ Funcionando no mesmo navegador |
@@ -191,7 +191,7 @@ Criadores ganham com a conversa, comentaristas são recompensados por participar
 
 ### Blockchain e ferramentas
 
-- **Blockchain:** Solana Devnet. As carteiras conectam de verdade pelo Solana Wallet Adapter e o app lê o saldo por um RPC da Devnet; os pagamentos em SOL continuam simulados e nada é gravado on-chain ainda.
+- **Blockchain:** Solana Devnet. As carteiras conectam pelo Solana Wallet Adapter; os comentários pagos vão para o programa do Pinata (Rust/Anchor) e são divididos on-chain.
 - **Bibliotecas Solana:** `@solana/wallet-adapter-react`, `@solana/wallet-adapter-base`, `@solana/web3.js` (detecção pelo Wallet Standard, então carteiras só-EVM são ignoradas)
 - **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4
 - **Validação:** Zod
@@ -225,7 +225,7 @@ O Pinata foi pensado sobre primitivas da Solana, para que cada parte se conecte 
 3. ✅ Conexão real de carteira com Solana Wallet Adapter na Devnet (endereço e saldo)
 4. 🚧 Programa Anchor: pagamento de comentários, divisão de taxas, cofres da Piñata em PDAs, sorteios com a VRF da MagicBlock (publicado na Devnet e testado com um sorteio real da VRF, ainda não ligado ao frontend; veja a [pinata_back](pinata_back/README.md))
 5. ⏳ Aleatoriedade verificável nos sorteios da Piñata e do Pool
-6. 🚧 API (Rust, Axum, PostgreSQL): login com a carteira, posts, comentários conferidos contra o pagamento on-chain, votos, Piñatas e dados de demonstração (o frontend já usa o login com carteira; posts e pagamentos em seguida)
+6. 🚧 API (Rust, Axum, PostgreSQL): login com a carteira, posts, comentários conferidos contra o pagamento on-chain, votos, Piñatas e dados de demonstração (o frontend já a usa para login, posts, comentários, votos e comentários pagos)
 7. ⏳ Blinks para comentários pagos, suporte a USDC
 8. ⏳ Piloto com criadores no Brasil e, depois, mainnet
 

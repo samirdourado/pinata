@@ -47,8 +47,8 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
 | --- | --- |
 | `POST /auth/nonce` · `POST /auth/verify` · `POST /auth/logout` | Wallet sign-in: get the message, send the signature, sign out |
 | `GET /me` · `PATCH /me` | Signed-in account; set username, name and bio |
-| `GET /users/{username}` · `GET /users/{username}/pinata` | Public profile; open Piñata and latest winners |
-| `GET /posts?author=&before=&limit=` · `POST /posts` | Feed (newest first, paginated); new post |
+| `GET /users/{username}` · `GET /users/{username}/pinata` · `GET /users/{username}/comments` | Public profile; open Piñata and latest winners; latest comments paid by that wallet |
+| `GET /posts?author=&before=&limit=` · `POST /posts` | Feed (newest first, paginated, with each post's 2 newest comments); new post |
 | `GET /posts/{id}` · `POST /posts/{id}/vote` | Post with its comments; like (1), dislike (-1) or remove (0) |
 | `POST /posts/{id}/comments` · `POST /comments/{id}/confirm` | Start a paid comment; confirm it with the transaction signature |
 | `GET /pinatas/rules` · `GET /pinatas/platform` · `GET /pinatas/winners` | On-chain rules; platform Piñata; latest winners |
@@ -185,8 +185,8 @@ O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/
 | --- | --- |
 | `POST /auth/nonce` · `POST /auth/verify` · `POST /auth/logout` | Login com a carteira: pegar a mensagem, enviar a assinatura, sair |
 | `GET /me` · `PATCH /me` | Conta logada; definir usuário, nome e bio |
-| `GET /users/{username}` · `GET /users/{username}/pinata` | Perfil público; Piñata aberta e últimos vencedores |
-| `GET /posts?author=&before=&limit=` · `POST /posts` | Feed (mais novos primeiro, paginado); novo post |
+| `GET /users/{username}` · `GET /users/{username}/pinata` · `GET /users/{username}/comments` | Perfil público; Piñata aberta e últimos vencedores; últimos comentários pagos por aquela carteira |
+| `GET /posts?author=&before=&limit=` · `POST /posts` | Feed (mais novos primeiro, paginado, com os 2 comentários mais novos de cada post); novo post |
 | `GET /posts/{id}` · `POST /posts/{id}/vote` | Post com os comentários; curtir (1), não curtir (-1) ou remover (0) |
 | `POST /posts/{id}/comments` · `POST /comments/{id}/confirm` | Iniciar um comentário pago; confirmar com a assinatura da transação |
 | `GET /pinatas/rules` · `GET /pinatas/platform` · `GET /pinatas/winners` | Regras on-chain; Piñata da plataforma; últimos vencedores |

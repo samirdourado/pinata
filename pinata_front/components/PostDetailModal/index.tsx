@@ -5,8 +5,11 @@ import Link from "next/link";
 import { CommentItem } from "@/components/CommentItem";
 import { PostActions } from "@/components/PostActions";
 import { PostComposer } from "@/components/PostComposer";
-import { useSocial } from "@/components/SocialProvider";
+import { RelativeTime } from "@/components/RelativeTime";
+import { usePost, useRules } from "@/components/SocialProvider";
 import { iPost } from "@/interface/post";
+import { getAuthorName } from "@/utils/author";
+import { formatSol } from "@/utils/solana";
 
 interface PostDetailModalProps {
   postId: string;
@@ -19,8 +22,11 @@ export const PostDetailModal = ({
   fallbackPost,
   onClose,
 }: PostDetailModalProps) => {
-  const { posts } = useSocial();
-  const post = posts.find((item) => item.id === postId) ?? fallbackPost;
+  // Loads every comment; until then it shows the feed copy
+  const { post: loadedPost, error } = usePost(postId);
+  const post = loadedPost ?? fallbackPost;
+  const rules = useRules();
+  const authorName = getAuthorName(post.author);
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -40,7 +46,7 @@ export const PostDetailModal = ({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={`Post by ${post.author}`}
+        aria-label={`Post by ${authorName}`}
         className="relative grid h-dvh max-h-230 w-full grid-rows-[minmax(230px,42dvh)_minmax(0,1fr)] overflow-hidden bg-card text-foreground sm:h-[min(88vh,920px)] sm:max-w-5xl sm:grid-cols-[minmax(0,1fr)_minmax(20rem,38%)] sm:grid-rows-1 sm:rounded-2xl sm:border sm:border-card-border"
       >
         <button
@@ -56,20 +62,21 @@ export const PostDetailModal = ({
           <div>
             <div className="flex items-center gap-3 pr-10">
               <img
-                src={post.avatar}
+                src={post.author.avatarUrl}
                 alt=""
                 className="h-11 w-11 rounded-full border border-card-border"
               />
               <div className="min-w-0">
                 <Link
-                  href={`/profile/${post.handle}`}
+                  href={`/profile/${post.author.username}`}
                   onClick={onClose}
                   className="block truncate text-sm font-bold text-foreground hover:text-primary"
                 >
-                  {post.author}
+                  {authorName}
                 </Link>
                 <span className="text-xs text-muted">
-                  @{post.handle} · {post.createdAt}
+                  @{post.author.username} ·{" "}
+                  <RelativeTime value={post.createdAt} fallback="" />
                 </span>
               </div>
             </div>
@@ -79,7 +86,7 @@ export const PostDetailModal = ({
           </div>
           <div className="mt-6 space-y-3">
             <div className="text-xs font-semibold text-primary">
-              Open value · minimum 0.005 SOL per comment
+              Open value{rules ? ` · minimum ${formatSol(rules.minCommentLamports)} per comment` : ""}
             </div>
             <PostActions post={post} />
           </div>
@@ -89,10 +96,15 @@ export const PostDetailModal = ({
           <div className="border-b border-card-border px-4 py-3">
             <h2 className="text-sm font-bold text-foreground">
               Comments{" "}
-              <span className="text-muted">({post.comments.length})</span>
+              <span className="text-muted">({post.commentCount})</span>
             </h2>
           </div>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            {error && (
+              <p role="alert" className="text-xs text-red-500">
+                {error}
+              </p>
+            )}
             {post.comments.length ? (
               post.comments.map((comment) => (
                 <CommentItem key={comment.id} comment={comment} />

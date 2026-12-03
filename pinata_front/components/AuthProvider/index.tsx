@@ -1,18 +1,17 @@
 "use client";
 
-import { ReactNode, useCallback, useEffect, useSyncExternalStore } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import {
   subscribeAuth,
   getAuthSnapshot,
   getServerAuthSnapshot,
-  authUserToProfile,
   logoutUser,
   ProfileUpdateInput,
   signInWithWallet,
   updateAccountProfile,
 } from "@/utils/authStore";
-import { updateSocialProfile, upsertProfile } from "@/utils/socialStore";
+import { resetSocial } from "@/utils/socialStore";
 
 function useAuthSnapshot() {
   return useSyncExternalStore(
@@ -22,30 +21,33 @@ function useAuthSnapshot() {
   );
 }
 
-async function updateProfile(input: ProfileUpdateInput) {
-  const previousUsername = getAuthSnapshot().user?.username;
-  const user = await updateAccountProfile(input);
-  if (previousUsername) {
-    updateSocialProfile(authUserToProfile(user), previousUsername);
-  } else {
-    upsertProfile(authUserToProfile(user));
-  }
-  return user;
+function updateProfile(input: ProfileUpdateInput) {
+  return updateAccountProfile(input);
 }
 
 /**
- * Keeps a social profile in sync with the signed-in account, and signs out
- * when the connected wallet changes: with wallet sign-in, the wallet is the account.
+ * Reloads the social data when the account or its profile changes (votes are
+ * per account, and names show on posts), and signs out when the connected
+ * wallet changes: with wallet sign-in, the wallet is the account.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { user, pendingWallet } = useAuthSnapshot();
+  const { user, pendingWallet, isReady } = useAuthSnapshot();
   const { publicKey } = useWallet();
   const sessionWallet = user?.wallet ?? pendingWallet;
   const connectedWallet = publicKey?.toBase58();
+  const accountKey = isReady
+    ? JSON.stringify([user?.id, user?.username, user?.displayName, user?.avatarUrl])
+    : null;
+  const previousAccountKey = useRef<string | null>(null);
 
   useEffect(() => {
-    if (user) upsertProfile(authUserToProfile(user));
-  }, [user]);
+    if (accountKey === null) return;
+    // The first known session needs no reload: nothing was loaded for another one
+    if (previousAccountKey.current !== null && previousAccountKey.current !== accountKey) {
+      resetSocial();
+    }
+    previousAccountKey.current = accountKey;
+  }, [accountKey]);
 
   useEffect(() => {
     if (sessionWallet && connectedWallet && connectedWallet !== sessionWallet) {
@@ -57,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Reads the session straight from the auth store, like useSocial(). Each
+ * Reads the session straight from the auth store, like useSocialState(). Each
  * component gets the server snapshot while it hydrates, even late inside a
  * Suspense boundary, so its first render always matches the server HTML.
  */

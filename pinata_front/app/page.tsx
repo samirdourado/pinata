@@ -1,15 +1,15 @@
 "use client";
 
 import { PinataPoolCard } from "@/components/PinataPoolCard";
-import { PostCard } from "@/components/PostCard";
-import { useSocial } from "@/components/SocialProvider";
+import { FeedPosts } from "@/components/FeedPosts";
+import { useFeed } from "@/components/SocialProvider";
 import { WalletStatusCard } from "@/components/WalletStatusCard";
 import { RECENT_WINNERS } from "@/data/mockData";
 import { sortPosts } from "@/utils/sortPosts";
 
 export default function Home() {
-  const { posts } = useSocial();
-  const trendingPosts = sortPosts(posts, "score").slice(0, 3);
+  const { posts, error } = useFeed();
+  const trendingPosts = posts && sortPosts(posts, "score").slice(0, 3);
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
@@ -25,9 +25,7 @@ export default function Home() {
               </span>
             </h3>
 
-            {trendingPosts.map((post) => (
-              <PostCard key={post.id} post={post} />
-            ))}
+            <FeedPosts posts={trendingPosts} error={error} />
           </section>
 
           <aside className="space-y-4">

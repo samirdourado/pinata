@@ -1,0 +1,3 @@
+# SQLx stores a checksum of each applied migration: their bytes must be the same
+# on every machine, so Windows checkouts (core.autocrlf) must not turn LF into CRLF
+pinata_back/api/migrations/*.sql text eol=lf

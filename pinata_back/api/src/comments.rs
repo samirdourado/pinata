@@ -7,7 +7,7 @@
 //!    reads the transaction from Solana and publishes the comment only if it
 //!    really paid for it.
 
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use axum::{
     extract::{Path, State},
@@ -24,7 +24,7 @@ use crate::{
     auth::parse_wallet,
     chain::{ExpectedPayment, PaymentCheck},
     error::{ApiResult, AppError},
-    users::Author,
+    users::{self, Author},
     AppState,
 };
 
@@ -79,14 +79,64 @@ const SELECT_COMMENTS: &str = "
     FROM comments c
     LEFT JOIN users u ON u.wallet = c.commenter_wallet";
 
+/// A post's confirmed comments, newest first.
 pub async fn confirmed_for_post(state: &AppState, post_id: Uuid) -> ApiResult<Vec<CommentView>> {
     let rows = sqlx::query_as::<_, CommentRow>(&format!(
-        "{SELECT_COMMENTS} WHERE c.post_id = $1 AND c.status = 'confirmed' ORDER BY c.created_at"
+        "{SELECT_COMMENTS} WHERE c.post_id = $1 AND c.status = 'confirmed' ORDER BY c.created_at DESC"
     ))
     .bind(post_id)
     .fetch_all(&state.db)
     .await?;
     Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// The newest `per_post` confirmed comments of each post (feed previews), newest first.
+pub async fn recent_for_posts(
+    state: &AppState,
+    post_ids: &[Uuid],
+    per_post: i64,
+) -> ApiResult<HashMap<Uuid, Vec<CommentView>>> {
+    // row_number() numbers each post's comments from the newest, so one query
+    // serves the whole page instead of one query per post
+    let rows = sqlx::query_as::<_, CommentRow>(
+        "SELECT id, post_id, content, amount_lamports, status, tx_signature, created_at,
+                commenter_wallet, username, display_name, avatar_url
+         FROM (
+             SELECT c.id, c.post_id, c.content, c.amount_lamports, c.status, c.tx_signature,
+                    c.created_at, c.commenter_wallet, u.username, u.display_name, u.avatar_url,
+                    row_number() OVER (PARTITION BY c.post_id ORDER BY c.created_at DESC) AS position
+             FROM comments c
+             LEFT JOIN users u ON u.wallet = c.commenter_wallet
+             WHERE c.post_id = ANY($1) AND c.status = 'confirmed'
+         ) ranked
+         WHERE position <= $2
+         ORDER BY created_at DESC",
+    )
+    .bind(post_ids)
+    .bind(per_post)
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_post: HashMap<Uuid, Vec<CommentView>> = HashMap::new();
+    for row in rows {
+        by_post.entry(row.post_id).or_default().push(row.into());
+    }
+    Ok(by_post)
+}
+
+/// `GET /users/{username}/comments`: the latest comments paid by that account's wallet.
+pub async fn by_user(
+    State(state): State<AppState>,
+    Path(username): Path<String>,
+) -> ApiResult<Json<Vec<CommentView>>> {
+    let user = users::find_by_username(&state, &username).await?;
+    let rows = sqlx::query_as::<_, CommentRow>(&format!(
+        "{SELECT_COMMENTS} WHERE c.commenter_wallet = $1 AND c.status = 'confirmed'
+         ORDER BY c.created_at DESC LIMIT 50"
+    ))
+    .bind(user.wallet)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
 async fn find(state: &AppState, id: Uuid) -> ApiResult<CommentView> {

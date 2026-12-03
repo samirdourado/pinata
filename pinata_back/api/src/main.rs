@@ -88,6 +88,7 @@ async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error:
         .route("/me", get(users::me).patch(users::update_me))
         .route("/users/{username}", get(users::profile))
         .route("/users/{username}/pinata", get(pinatas::creator))
+        .route("/users/{username}/comments", get(comments::by_user))
         .route("/posts", get(posts::list).post(posts::create))
         .route("/posts/{id}", get(posts::detail))
         .route("/posts/{id}/vote", post(posts::vote))

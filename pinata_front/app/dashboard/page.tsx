@@ -1,22 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { PinataProgress } from "@/components/PinataProgress";
-import { useSocial } from "@/components/SocialProvider";
-import { authUserToProfile } from "@/utils/authStore";
-import { getProfilePinataSol } from "@/utils/pinata";
+import { CreatorPinataStatus } from "@/components/CreatorPinataStatus";
+import { RelativeTime } from "@/components/RelativeTime";
+import {
+  useAuthorPosts,
+  usePinataPage,
+  useUserComments,
+} from "@/components/SocialProvider";
+import { getAuthorName } from "@/utils/author";
+import { formatSol } from "@/utils/solana";
 
 export default function DashboardPage() {
   const router = useRouter();
   const { user, isReady } = useAuth();
-  const { posts, votes, profiles, profileWinners, popProfilePinata } =
-    useSocial();
-  const [pinataMessage, setPinataMessage] = useState("");
-  const [isPopping, setIsPopping] = useState(false);
 
   useEffect(() => {
     if (isReady && !user) router.replace("/login");
@@ -32,47 +33,15 @@ export default function DashboardPage() {
     );
   }
 
-  const profile =
-    profiles.find((item) => item.handle === user.username) ??
-    authUserToProfile(user);
-  const balanceSol = getProfilePinataSol(profile, posts);
-  const targetSol = profile.pinataTargetSol;
-  const canPop = balanceSol >= targetSol * 0.6;
-  const userPosts = posts.filter((post) => post.handle === user.username);
-  const userComments = posts.flatMap((post) =>
-    post.comments
-      .filter((comment) => comment.handle === user.username)
-      .map((comment) => ({ comment, post })),
-  );
-  const contributedSol = userComments.reduce(
-    (total, entry) => total + entry.comment.paidAmountSol,
-    0,
-  );
-  const activityPosts = posts
-    .filter(
-      (post) =>
-        post.handle === user.username ||
-        post.comments.some((comment) => comment.handle === user.username) ||
-        Boolean(votes[post.id]),
-    )
-    .sort(
-      (first, second) =>
-        (second.voteUpdatedAt ?? 0) - (first.voteUpdatedAt ?? 0),
-    )
-    .slice(0, 5);
-  const recentWinners = profileWinners[user.username] ?? [];
+  return <Dashboard username={user.username} displayName={user.displayName} />;
+}
 
-  const handlePopPinata = () => {
-    if (!canPop || isPopping) return;
-    setIsPopping(true);
-    const winner = popProfilePinata(user.username);
-    setPinataMessage(
-      winner
-        ? `${winner.name} received ${winner.prizeSol.toFixed(2)} SOL.`
-        : "There are no eligible commenters for this Piñata yet.",
-    );
-    setIsPopping(false);
-  };
+function Dashboard({ username, displayName }: { username: string; displayName: string }) {
+  const { posts } = useAuthorPosts(username);
+  const { comments, error: commentsError } = useUserComments(username);
+  const { page: pinataPage } = usePinataPage(username);
+  const paidLamports = comments?.reduce((total, comment) => total + comment.amountLamports, 0);
+  const recentWinners = pinataPage?.winners ?? [];
 
   return (
     <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-8 sm:px-8 xl:px-0">
@@ -85,7 +54,7 @@ export default function DashboardPage() {
             Dashboard
           </h1>
           <p className="mt-2 text-sm text-muted">
-            Welcome back, {user.displayName}. Here is your Pinata activity.
+            Welcome back, {displayName}. Here is your Pinata activity.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -96,7 +65,7 @@ export default function DashboardPage() {
             Browse trending
           </Link>
           <Link
-            href={`/profile/${user.username}`}
+            href={`/profile/${username}`}
             className="inline-flex min-h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-hover"
           >
             View profile
@@ -111,19 +80,19 @@ export default function DashboardPage() {
         <article className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
           <p className="text-sm text-muted">Posts published</p>
           <p className="mt-2 text-3xl font-black text-foreground">
-            {userPosts.length}
+            {posts ? posts.length : "..."}
           </p>
         </article>
         <article className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
           <p className="text-sm text-muted">Paid comments</p>
           <p className="mt-2 text-3xl font-black text-foreground">
-            {userComments.length}
+            {comments ? comments.length : "..."}
           </p>
         </article>
         <article className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
           <p className="text-sm text-muted">Comment value</p>
           <p className="mt-2 text-3xl font-black text-foreground">
-            {contributedSol.toFixed(3)} <span className="text-base">SOL</span>
+            {paidLamports === undefined ? "..." : formatSol(paidLamports, 3)}
           </p>
         </article>
       </section>
@@ -134,52 +103,45 @@ export default function DashboardPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-foreground">
-                  Recent activity
+                  Your paid comments
                 </h2>
                 <p className="mt-1 text-xs text-muted">
-                  Posts where you published, commented, or voted
+                  The latest comments your wallet paid for
                 </p>
               </div>
               <Link
-                href={`/profile/${user.username}`}
+                href={`/profile/${username}`}
                 className="text-sm font-semibold text-primary hover:underline"
               >
                 All your posts
               </Link>
             </div>
-            {activityPosts.length ? (
+            {commentsError ? (
+              <p role="alert" className="mt-4 text-sm text-red-600">
+                {commentsError}
+              </p>
+            ) : !comments ? (
+              <p role="status" className="mt-4 text-sm text-muted">
+                Loading...
+              </p>
+            ) : comments.length ? (
               <ul className="mt-4 divide-y divide-card-border">
-                {activityPosts.map((post) => {
-                  const commentCount = post.comments.filter(
-                    (comment) => comment.handle === user.username,
-                  ).length;
-                  const activityLabel =
-                    post.handle === user.username
-                      ? "You published this post"
-                      : commentCount
-                        ? `You added ${commentCount} comment${commentCount === 1 ? "" : "s"}`
-                        : "You voted on this post";
-
-                  return (
-                    <li key={post.id} className="py-4 first:pt-3 last:pb-1">
-                      <p className="text-[11px] font-semibold text-primary">
-                        {activityLabel}
-                      </p>
-                      <p className="mt-1 line-clamp-2 text-sm leading-6 text-foreground">
-                        {post.content}
-                      </p>
-                      <p className="mt-1 text-xs text-muted">
-                        By {post.author} · {post.likes - post.dislikes} vote
-                        balance
-                      </p>
-                    </li>
-                  );
-                })}
+                {comments.slice(0, 5).map((comment) => (
+                  <li key={comment.id} className="py-4 first:pt-3 last:pb-1">
+                    <p className="text-[11px] font-semibold text-primary">
+                      You paid {formatSol(comment.amountLamports)} ·{" "}
+                      <RelativeTime value={comment.createdAt} fallback="" />
+                    </p>
+                    <p className="mt-1 line-clamp-2 text-sm leading-6 text-foreground">
+                      {comment.content}
+                    </p>
+                  </li>
+                ))}
               </ul>
             ) : (
               <div className="mt-4 rounded-xl border border-dashed border-card-border px-4 py-8 text-center">
                 <p className="text-sm font-semibold text-foreground">
-                  No activity yet
+                  No paid comments yet
                 </p>
                 <p className="mt-1 text-xs text-muted">
                   Browse the feed to join a conversation.
@@ -208,19 +170,19 @@ export default function DashboardPage() {
               <ul className="mt-3 divide-y divide-card-border">
                 {recentWinners.map((winner) => (
                   <li
-                    key={winner.id}
+                    key={`${winner.wonAt}-${winner.winner.wallet}`}
                     className="flex items-center justify-between gap-3 py-3"
                   >
                     <div>
                       <p className="text-sm font-semibold text-foreground">
-                        {winner.name} won
+                        {getAuthorName(winner.winner)} won
                       </p>
                       <p className="text-xs text-muted">
-                        {new Date(winner.createdAt).toLocaleDateString("en-US")}
+                        {new Date(winner.wonAt).toLocaleDateString("en-US")}
                       </p>
                     </div>
                     <span className="text-sm font-bold text-success">
-                      {winner.prizeSol.toFixed(2)} SOL
+                      {formatSol(winner.prizeLamports, 3)}
                     </span>
                   </li>
                 ))}
@@ -241,38 +203,12 @@ export default function DashboardPage() {
                 <h2 className="text-lg font-bold text-foreground">
                   Your Piñata
                 </h2>
-                <p className="text-xs text-muted">Creator rewards progress</p>
+                <p className="text-xs text-muted">Creator rewards on Solana</p>
               </div>
-              <span className="shrink-0 text-sm font-bold text-primary">
-                {balanceSol.toFixed(2)} / {targetSol.toFixed(2)} SOL
-              </span>
             </div>
-            <PinataProgress
-              valueSol={balanceSol}
-              targetSol={targetSol}
-              className="mt-4"
-            />
-            <p className="mt-2 text-xs text-muted">
-              {canPop
-                ? "Your Piñata has reached the reward threshold."
-                : `${Math.max(0, Math.ceil(60 - (balanceSol / targetSol) * 100))}% more to reach the burst threshold.`}
-            </p>
-            <button
-              type="button"
-              onClick={handlePopPinata}
-              disabled={!canPop || isPopping}
-              className="mt-4 min-h-11 w-full rounded-xl bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {isPopping ? "Processing..." : "Burst Piñata"}
-            </button>
-            {pinataMessage && (
-              <p
-                role="status"
-                className="mt-3 text-sm font-semibold text-success"
-              >
-                {pinataMessage}
-              </p>
-            )}
+            <div className="mt-4">
+              <CreatorPinataStatus username={username} isOwner />
+            </div>
           </section>
 
           <section className="rounded-2xl border border-card-border bg-card p-5 shadow-sm sm:p-6">
@@ -291,7 +227,7 @@ export default function DashboardPage() {
                 Trending posts
               </Link>
               <Link
-                href={`/profile/${user.username}`}
+                href={`/profile/${username}`}
                 className="rounded-lg px-3 py-2.5 text-sm font-semibold text-foreground transition-colors hover:bg-background"
               >
                 Edit your profile

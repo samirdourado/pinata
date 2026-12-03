@@ -1,6 +1,5 @@
 import bs58 from "bs58";
 import { z } from "zod";
-import { iProfile } from "@/interface/profile";
 import { apiRequest, ApiError } from "@/utils/apiClient";
 
 /** Same rules as the API (pinata_back/api/src/users.rs). */
@@ -61,20 +60,6 @@ export interface AuthSnapshot {
 /** A wallet's `signMessage` (Wallet Adapter): signs bytes, moves no SOL. */
 export type SignMessage = (message: Uint8Array) => Promise<Uint8Array>;
 
-export function authUserToProfile(user: AuthUser): iProfile {
-  return {
-    name: user.displayName,
-    handle: user.username,
-    avatar: user.avatarUrl,
-    bio: user.bio,
-    memberSince: new Date(user.createdAt).toLocaleDateString("en-US", {
-      month: "long",
-      year: "numeric",
-    }),
-    pinataTargetSol: 1,
-  };
-}
-
 const SERVER_AUTH_SNAPSHOT: AuthSnapshot = {
   user: null,
   pendingWallet: null,
@@ -133,11 +118,6 @@ export function getAuthSnapshot(): AuthSnapshot {
 /** The server has no session cookie access here, so it renders the loading state. */
 export function getServerAuthSnapshot(): AuthSnapshot {
   return SERVER_AUTH_SNAPSHOT;
-}
-
-/** The signed-in user, for code outside React (socialStore). */
-export function getStoredAuthUser(): AuthUser | null {
-  return snapshot.user;
 }
 
 export function subscribeAuth(listener: () => void) {

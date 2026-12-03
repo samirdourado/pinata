@@ -6,8 +6,8 @@ export type PostSort =
   | "downvotes"
   | "comments-most"
   | "comments-least"
-  | "pinata-full"
-  | "pinata-empty";
+  | "paid-most"
+  | "paid-least";
 
 export function sortPosts(posts: iPost[], sort: PostSort): iPost[] {
   return [...posts].sort((first, second) => {
@@ -21,16 +21,16 @@ export function sortPosts(posts: iPost[], sort: PostSort): iPost[] {
         comparison = second.dislikes - first.dislikes;
         break;
       case "comments-most":
-        comparison = second.comments.length - first.comments.length;
+        comparison = second.commentCount - first.commentCount;
         break;
       case "comments-least":
-        comparison = first.comments.length - second.comments.length;
+        comparison = first.commentCount - second.commentCount;
         break;
-      case "pinata-full":
-        comparison = second.pinataPoolSol - first.pinataPoolSol;
+      case "paid-most":
+        comparison = second.commentsLamports - first.commentsLamports;
         break;
-      case "pinata-empty":
-        comparison = first.pinataPoolSol - second.pinataPoolSol;
+      case "paid-least":
+        comparison = first.commentsLamports - second.commentsLamports;
         break;
       default:
         comparison =
@@ -41,7 +41,7 @@ export function sortPosts(posts: iPost[], sort: PostSort): iPost[] {
 
     return (
       comparison ||
-      (second.voteUpdatedAt ?? 0) - (first.voteUpdatedAt ?? 0) ||
+      second.createdAt.localeCompare(first.createdAt) ||
       first.id.localeCompare(second.id)
     );
   });

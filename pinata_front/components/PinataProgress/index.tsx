@@ -1,12 +1,15 @@
 interface PinataProgressProps {
   valueSol: number;
   targetSol: number;
+  /** Where the early-burst minimum sits, in % of the target */
+  thresholdPercent?: number;
   className?: string;
 }
 
 export const PinataProgress = ({
   valueSol,
   targetSol,
+  thresholdPercent = 60,
   className = "",
 }: PinataProgressProps) => {
   const percent = Math.min(Math.max((valueSol / targetSol) * 100, 0), 100);
@@ -26,7 +29,7 @@ export const PinataProgress = ({
       />
       <span
         className="absolute inset-y-0 z-10 w-0.5 bg-foreground/80"
-        style={{ left: "60%" }}
+        style={{ left: `${thresholdPercent}%` }}
         aria-hidden="true"
       />
     </div>
