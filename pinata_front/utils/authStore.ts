@@ -22,7 +22,7 @@ export const profileUpdateSchema = z.object({
 export type ProfileUpdateInput = z.infer<typeof profileUpdateSchema>;
 
 /** A signed-in account with a complete profile. */
-export interface AuthUser {
+interface AuthUser {
   id: string;
   wallet: string;
   username: string;
@@ -49,7 +49,7 @@ interface SignInChallenge {
   message: string;
 }
 
-export interface AuthSnapshot {
+interface AuthSnapshot {
   /** Null when signed out, and while the profile is still incomplete. */
   user: AuthUser | null;
   /** Wallet of a session whose username and name are not set yet. */
@@ -58,7 +58,7 @@ export interface AuthSnapshot {
 }
 
 /** A wallet's `signMessage` (Wallet Adapter): signs bytes, moves no SOL. */
-export type SignMessage = (message: Uint8Array) => Promise<Uint8Array>;
+type SignMessage = (message: Uint8Array) => Promise<Uint8Array>;
 
 const SERVER_AUTH_SNAPSHOT: AuthSnapshot = {
   user: null,

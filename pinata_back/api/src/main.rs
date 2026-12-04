@@ -1,9 +1,7 @@
 //! Pinata HTTP API. The database keeps the content (profiles, posts, comments,
 //! votes, winners); Solana keeps the money. See pinata_back/README.md.
 //!
-//!   pinata-api               run the server (applies pending migrations first)
-//!   pinata-api seed          load the demo data
-//!   pinata-api seed --reset  delete the demo data and load it again
+//! `pinata-api` runs the server, after applying any pending migrations.
 
 mod auth;
 mod chain;
@@ -12,7 +10,6 @@ mod config;
 mod error;
 mod pinatas;
 mod posts;
-mod seed;
 mod users;
 
 use std::sync::Arc;
@@ -55,13 +52,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Migrations are compiled into the binary from api/migrations/
     sqlx::migrate!().run(&db).await?;
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => serve(db, settings).await,
-        ["seed"] => seed::run(&db, &settings, false).await,
-        ["seed", "--reset"] => seed::run(&db, &settings, true).await,
-        _ => Err("usage: pinata-api [seed [--reset]]".into()),
-    }
+    serve(db, settings).await
 }
 
 async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error::Error>> {

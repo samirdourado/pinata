@@ -34,12 +34,22 @@ export const CreatorPinataStatus = ({ username, isOwner = false }: CreatorPinata
     );
   }
 
-  const { prizeLamports, targetLamports, thresholdLamports, thresholdBps, ticketCount } =
+  const { status, prizeLamports, targetLamports, thresholdLamports, thresholdBps, ticketCount } =
     page.active;
   const missingPercent = Math.max(
     0,
     Math.ceil(((thresholdLamports - prizeLamports) / targetLamports) * 100),
   );
+  const statusText =
+    status === "drawing"
+      ? "Burst! Waiting for the verifiable random draw..."
+      : status === "drawn"
+        ? "Winner drawn. Waiting for the prize to be paid."
+        : prizeLamports >= thresholdLamports
+          ? isOwner
+            ? "Your Piñata reached your early-burst minimum."
+            : "The owner can burst this Piñata now."
+          : `${missingPercent}% more to reach the early-burst minimum.`;
 
   return (
     <div className="space-y-2">
@@ -56,13 +66,7 @@ export const CreatorPinataStatus = ({ username, isOwner = false }: CreatorPinata
         targetSol={lamportsToSol(targetLamports)}
         thresholdPercent={thresholdBps / 100}
       />
-      <p className="text-[11px] text-muted">
-        {prizeLamports >= thresholdLamports
-          ? isOwner
-            ? "Your Piñata reached your early-burst minimum."
-            : "The owner can burst this Piñata now."
-          : `${missingPercent}% more to reach the early-burst minimum.`}
-      </p>
+      <p className="text-[11px] text-muted">{statusText}</p>
     </div>
   );
 };

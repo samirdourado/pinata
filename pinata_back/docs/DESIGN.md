@@ -184,23 +184,18 @@ API em Rust (Axum + SQLx) com PostgreSQL 18. O esquema completo e comentado est�
 
 ### Vencedores **[decisão técnica]**
 
-Por enquanto, a tabela `pinata_winners` só tem os dados de demonstração. A automação da fase 5 vai preenchê-la a cada `settle`.
+Por enquanto, a tabela `pinata_winners` fica vazia. O dashboard já permite ao criador estourar a piñata e pagar o vencedor (`settle`), mas quem registra o vencedor no banco é a automação da fase 5, a cada `settle`.
 
-## 6. Dados de demonstração
+## 6. Dados
 
-`pinata-api seed` carrega os perfis, posts, comentários e vencedores de `pinata_front/data/mockData.ts`:
-
-- **Carteira de cada perfil:** a chave fica em `keys/demo/`, fora do Git.
-- **Piñatas reais na Devnet:** `pinata-cli demo-pinatas` abre uma para cada perfil (meta de 1 SOL, estouro antecipado a partir de 60%), então os posts de demonstração recebem comentários pagos de verdade.
-- **Perfil `samirdourado`:** pertence à carteira `DEMO_OWNER_WALLET` (a samirdev). O Samir entra com ela e posta como esse perfil.
-- **Dados sem pagamento:** os comentários e vencedores de demonstração nunca foram pagos on-chain, por isso não têm assinatura de transação.
+Não há dados de demonstração (decidido em 04/12/2026): o banco começa vazio e tudo é criado pelo app. O antigo comando `seed` e o `pinata-cli demo-pinatas` foram removidos, e a migration `0002` apaga a coluna `is_demo`.
 
 ## 7. Fases
 
 1. **Programa Anchor + testes locais** (LiteSVM) e ambiente de build em Docker
 2. **Deploy na Devnet e teste do sorteio com a VRF real** (feito em 02/11/2026: o oráculo respondeu em cerca de 2 s; os endereços estão no README)
-3. **API em Rust (Axum + SQLx) + PostgreSQL, com migrations e seed dos dados de demonstração** (feito em 02/11/2026; testada de ponta a ponta com um comentário pago na Devnet)
-4. Frontend: trocar o `localStorage` pela API e fazer os pagamentos reais
+3. **API em Rust (Axum + SQLx) + PostgreSQL, com migrations** (feito em 02/11/2026; testada de ponta a ponta com um comentário pago na Devnet)
+4. **Frontend: trocar o `localStorage` pela API e fazer os pagamentos reais** (feito em 03/12/2026: login com a carteira, comentários pagos, e a Piñata do criador aberta, estourada e paga pelo dashboard)
 5. Automação: estouros ao atingir 100% e no dia 1º
 
 ## 8. Versões e testes

@@ -109,14 +109,19 @@ pub struct PinataPage {
     pub active: Option<PinataView>,
     /// Latest winners of this Piñata
     pub winners: Vec<WinnerView>,
+    /// Creator Piñatas only: the round number the next `open_creator_pinata` must use
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_round: Option<u64>,
 }
 
 pub async fn creator(State(state): State<AppState>, Path(username): Path<String>) -> ApiResult<Json<PinataPage>> {
     let user = users::find_by_username(&state, &username).await?;
     let creator = crate::auth::parse_wallet(&user.wallet)?;
+    let (active, next_round) = state.chain.creator_state(&creator).await?;
     Ok(Json(PinataPage {
-        active: state.chain.creator_pinata(&creator).await?,
+        active,
         winners: winners(&state, Some(user.wallet), 5).await?,
+        next_round: Some(next_round),
     }))
 }
 
@@ -124,6 +129,7 @@ pub async fn platform(State(state): State<AppState>) -> ApiResult<Json<PinataPag
     Ok(Json(PinataPage {
         active: state.chain.platform_pinata().await?,
         winners: winners(&state, Some(pda::config().to_string()), 5).await?,
+        next_round: None,
     }))
 }
 

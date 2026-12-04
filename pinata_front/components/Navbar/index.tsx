@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -14,18 +13,7 @@ const navigation = [
   { label: "Trending Posts", href: "/trending" },
 ];
 
-const notifications = [
-  { id: 1, title: "Your reply got an upvote", detail: "8 minutes ago" },
-  { id: 2, title: "Someone commented on your post", detail: "1 hour ago" },
-  {
-    id: 3,
-    title: "The Piñata Pool is close to its goal",
-    detail: "3 hours ago",
-  },
-];
-
 export const Navbar = () => {
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const { user, pendingWallet, isReady, logout } = useAuth();
@@ -123,52 +111,6 @@ export const Navbar = () => {
             </Link>
           ) : (
             <WalletSignInButton />
-          )}
-          {isReady && user && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsNotificationsOpen((open) => !open)}
-                aria-expanded={isNotificationsOpen}
-                aria-label={`Notifications, ${notifications.length} unread`}
-                className="relative flex h-10 items-center justify-center rounded-xl border border-card-border bg-background px-3 text-xs font-semibold text-foreground transition-colors hover:border-primary"
-              >
-                Notifications
-                <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[10px] font-bold text-white">
-                  {notifications.length}
-                </span>
-              </button>
-              {isNotificationsOpen && (
-                <div className="absolute right-0 top-12 z-50 w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-card-border bg-card p-2 shadow-xl">
-                  <div className="flex items-center justify-between px-3 py-2">
-                    <h2 className="text-sm font-bold text-foreground">
-                      Notifications
-                    </h2>
-                    <span className="text-xs text-muted">
-                      {notifications.length} new
-                    </span>
-                  </div>
-                  <ul>
-                    {notifications.map((notification) => (
-                      <li key={notification.id}>
-                        <button
-                          type="button"
-                          onClick={() => setIsNotificationsOpen(false)}
-                          className="w-full rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-background"
-                        >
-                          <span className="block text-xs font-medium text-foreground">
-                            {notification.title}
-                          </span>
-                          <span className="mt-1 block text-[11px] text-muted">
-                            {notification.detail}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
           )}
           {isReady && user && <WalletButton />}
         </div>

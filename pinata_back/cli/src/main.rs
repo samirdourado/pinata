@@ -4,7 +4,6 @@
 //!   cargo run -p pinata-cli -- init <platform_wallet>
 //!   cargo run -p pinata-cli -- status
 //!   cargo run -p pinata-cli -- draw-demo
-//!   cargo run -p pinata-cli -- demo-pinatas
 //!   cargo run -p pinata-cli -- api-demo <api_url>
 //!
 //! Options: `--url <rpc>` (default: public Devnet RPC) and `--keypair <file>`
@@ -43,10 +42,6 @@ const DEFAULT_KEYPAIR: &str = "keys/deploy-keypair.json";
 const COMMENTER_KEYPAIRS: [&str; 2] = ["keys/devnet-commenter-1.json", "keys/devnet-commenter-2.json"];
 const COMMENTER_FUNDING: u64 = SOL / 50; // 0.02 SOL each
 const DRAW_TIMEOUT: Duration = Duration::from_secs(120);
-/// Demo profiles' keypairs, written by `pinata-api seed`
-const DEMO_KEYS_DIR: &str = "keys/demo";
-/// Enough for a Piñata account's rent and fees
-const DEMO_CREATOR_FUNDING: u64 = SOL / 100;
 
 /// Devnet parameters: the agreed business rules with small amounts, so a
 /// whole round can be tested with a few SOL. The admin can change them later
@@ -100,10 +95,9 @@ fn run() -> Result<()> {
         ["init", platform_wallet] => client.init(Pubkey::from_str(platform_wallet)?),
         ["status"] => client.status(),
         ["draw-demo"] => client.draw_demo(),
-        ["demo-pinatas"] => client.demo_pinatas(),
         ["api-demo", api_url] => api_demo::run(&client, api_url.trim_end_matches('/')),
         _ => Err("usage: pinata-cli [--url <rpc>] [--keypair <file>] \
-                  init <platform_wallet> | status | draw-demo | demo-pinatas | api-demo <api_url>"
+                  init <platform_wallet> | status | draw-demo | api-demo <api_url>"
             .into()),
     }
 }
@@ -255,25 +249,6 @@ impl Client {
         if self.rpc.get_balance(wallet)? < lamports / 2 {
             println!("Funding {wallet} with {}", sol(lamports));
             self.send(&[transfer(&self.admin.pubkey(), wallet, lamports)], &self.admin, &[])?;
-        }
-        Ok(())
-    }
-
-    /// Opens a real Devnet Piñata (target 1 SOL, early burst from 60%) for every
-    /// demo profile whose keypair `pinata-api seed` saved in keys/demo/, so their
-    /// posts can receive paid comments.
-    fn demo_pinatas(&self) -> Result<()> {
-        let mut paths: Vec<_> = std::fs::read_dir(DEMO_KEYS_DIR)
-            .map_err(|_| format!("{DEMO_KEYS_DIR} not found: run `pinata-api seed` first"))?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-            .collect();
-        paths.sort();
-        for path in paths {
-            let creator = read_keypair(&path.to_string_lossy())?;
-            println!("{}", path.display());
-            self.ensure_funded(&creator.pubkey(), DEMO_CREATOR_FUNDING)?;
-            self.ensure_open_pinata(&creator, SOL, 6_000)?;
         }
         Ok(())
     }

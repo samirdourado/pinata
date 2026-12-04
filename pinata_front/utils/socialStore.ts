@@ -1,12 +1,19 @@
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
 import { WalletAdapterProps } from "@solana/wallet-adapter-base";
 import { iAuthor } from "@/interface/author";
 import { iComment } from "@/interface/comment";
-import { iPinataPage, iRules } from "@/interface/pinata";
+import { iPinataPage, iPinataWinner, iRules } from "@/interface/pinata";
 import { iPost } from "@/interface/post";
 import { iProfile } from "@/interface/profile";
 import { apiRequest, ApiError } from "@/utils/apiClient";
-import { ApiPayment, buildPayCommentInstruction } from "@/utils/commentPayment";
+import {
+  ApiPayment,
+  openCreatorPinataInstruction,
+  payCommentInstruction,
+  requestCreatorDrawInstruction,
+  sendAndConfirm,
+  settleCreatorPinataInstruction,
+} from "@/utils/pinataProgram";
 
 // ----- API shapes (snake_case, as pinata_back/api returns them) -----
 
@@ -54,6 +61,14 @@ interface ApiProfile {
   created_at: string;
 }
 
+interface ApiWinner {
+  kind: "creator" | "platform";
+  prize_lamports: number;
+  tx_signature: string | null;
+  won_at: string;
+  winner: ApiAuthor;
+}
+
 interface ApiPinataPage {
   active: {
     address: string;
@@ -64,22 +79,28 @@ interface ApiPinataPage {
     threshold_lamports: number;
     prize_lamports: number;
     ticket_count: number;
+    winners: string[];
   } | null;
-  winners: {
-    kind: "creator" | "platform";
-    prize_lamports: number;
-    tx_signature: string | null;
-    won_at: string;
-    winner: ApiAuthor;
-  }[];
+  winners: ApiWinner[];
+  /** Creator Piñatas only */
+  next_round?: number;
 }
 
 interface ApiRules {
+  program_id: string;
+  platform_wallet: string;
   min_comment_lamports: number;
   creator_bps: number;
   creator_pinata_bps: number;
   platform_pool_bps: number;
   platform_bps: number;
+  creator_target_min_lamports: number;
+  creator_target_max_lamports: number;
+  creator_threshold_min_bps: number;
+  creator_threshold_max_bps: number;
+  platform_target_lamports: number;
+  platform_threshold_bps: number;
+  platform_winners: number;
 }
 
 interface ApiVoteResult {
@@ -105,6 +126,30 @@ const toComment = (comment: ApiComment): iComment => ({
   author: toAuthor(comment.author),
 });
 
+const toWinner = (winner: ApiWinner): iPinataWinner => ({
+  kind: winner.kind,
+  prizeLamports: winner.prize_lamports,
+  txSignature: winner.tx_signature,
+  wonAt: winner.won_at,
+  winner: toAuthor(winner.winner),
+});
+
+const toPinataPage = (data: ApiPinataPage): iPinataPage => ({
+  active: data.active && {
+    address: data.active.address,
+    round: data.active.round,
+    status: data.active.status,
+    targetLamports: data.active.target_lamports,
+    thresholdBps: data.active.threshold_bps,
+    thresholdLamports: data.active.threshold_lamports,
+    prizeLamports: data.active.prize_lamports,
+    ticketCount: data.active.ticket_count,
+    winners: data.active.winners,
+  },
+  winners: data.winners.map(toWinner),
+  nextRound: data.next_round ?? null,
+});
+
 function toPost(post: ApiPost, comments: ApiComment[], hasAllComments: boolean): iPost {
   return {
     id: post.id,
@@ -123,7 +168,7 @@ function toPost(post: ApiPost, comments: ApiComment[], hasAllComments: boolean):
 
 // ----- Store -----
 
-export interface SocialState {
+interface SocialState {
   /** Every post loaded so far, by id, so a vote or comment shows up in every view */
   posts: Record<string, iPost>;
   /** Feed order (newest first); null until loaded */
@@ -132,7 +177,11 @@ export interface SocialState {
   authorPosts: Record<string, string[]>;
   /** null: no such profile */
   profiles: Record<string, iProfile | null>;
+  /** Creator Piñatas, by username */
   pinatas: Record<string, iPinataPage>;
+  platformPinata: iPinataPage | null;
+  /** Latest winners of every Piñata, for the home page */
+  recentWinners: iPinataWinner[] | null;
   /** Comments paid by each account */
   userComments: Record<string, iComment[]>;
   rules: iRules | null;
@@ -146,6 +195,8 @@ const EMPTY_STATE: SocialState = {
   authorPosts: {},
   profiles: {},
   pinatas: {},
+  platformPinata: null,
+  recentWinners: null,
   userComments: {},
   rules: null,
   errors: {},
@@ -278,26 +329,28 @@ export function ensureProfile(username: string) {
 export function ensurePinataPage(username: string) {
   load(`pinata:${username}`, async () => {
     const data = await apiRequest<ApiPinataPage>(`/users/${encodeURIComponent(username)}/pinata`);
-    const page: iPinataPage = {
-      active: data.active && {
-        address: data.active.address,
-        round: data.active.round,
-        status: data.active.status,
-        targetLamports: data.active.target_lamports,
-        thresholdBps: data.active.threshold_bps,
-        thresholdLamports: data.active.threshold_lamports,
-        prizeLamports: data.active.prize_lamports,
-        ticketCount: data.active.ticket_count,
-      },
-      winners: data.winners.map((winner) => ({
-        kind: winner.kind,
-        prizeLamports: winner.prize_lamports,
-        txSignature: winner.tx_signature,
-        wonAt: winner.won_at,
-        winner: toAuthor(winner.winner),
-      })),
-    };
+    const page = toPinataPage(data);
     return (current) => ({ ...current, pinatas: { ...current.pinatas, [username]: page } });
+  });
+}
+
+/** Loads a creator's Piñata again, after a transaction changed it on-chain. */
+export function reloadPinataPage(username: string) {
+  requested.delete(`pinata:${username}`);
+  ensurePinataPage(username);
+}
+
+export function ensurePlatformPinata() {
+  load("platform", async () => {
+    const page = toPinataPage(await apiRequest<ApiPinataPage>("/pinatas/platform"));
+    return (current) => ({ ...current, platformPinata: page });
+  });
+}
+
+export function ensureRecentWinners() {
+  load("winners", async () => {
+    const winners = await apiRequest<ApiWinner[]>("/pinatas/winners?limit=5");
+    return (current) => ({ ...current, recentWinners: winners.map(toWinner) });
   });
 }
 
@@ -319,11 +372,20 @@ export function ensureRules() {
     return (current) => ({
       ...current,
       rules: {
+        programId: rules.program_id,
+        platformWallet: rules.platform_wallet,
         minCommentLamports: rules.min_comment_lamports,
         creatorBps: rules.creator_bps,
         creatorPinataBps: rules.creator_pinata_bps,
         platformPoolBps: rules.platform_pool_bps,
         platformBps: rules.platform_bps,
+        creatorTargetMinLamports: rules.creator_target_min_lamports,
+        creatorTargetMaxLamports: rules.creator_target_max_lamports,
+        creatorThresholdMinBps: rules.creator_threshold_min_bps,
+        creatorThresholdMaxBps: rules.creator_threshold_max_bps,
+        platformTargetLamports: rules.platform_target_lamports,
+        platformThresholdBps: rules.platform_threshold_bps,
+        platformWinners: rules.platform_winners,
       },
     });
   });
@@ -376,13 +438,17 @@ interface CommentIntent {
   payment: ApiPayment;
 }
 
-interface PaidCommentInput {
-  postId: string;
-  content: string;
-  amountLamports: number;
+/** The connected wallet, which signs and pays the transactions. */
+interface WalletInput {
   wallet: PublicKey;
   connection: Connection;
   sendTransaction: WalletAdapterProps["sendTransaction"];
+}
+
+interface PaidCommentInput extends WalletInput {
+  postId: string;
+  content: string;
+  amountLamports: number;
   /** Reports each step, for the button label */
   onStep?: (step: "preparing" | "signing" | "confirming") => void;
 }
@@ -409,20 +475,13 @@ export async function addPaidComment({
   });
 
   onStep?.("signing");
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-  const transaction = new Transaction({ feePayer: wallet, blockhash, lastValidBlockHeight }).add(
-    buildPayCommentInstruction(intent.payment),
+  const signature = await sendAndConfirm(
+    connection,
+    wallet,
+    sendTransaction,
+    payCommentInstruction(intent.payment),
+    () => onStep?.("confirming"),
   );
-  const signature = await sendTransaction(transaction, connection);
-
-  onStep?.("confirming");
-  const confirmation = await connection.confirmTransaction(
-    { signature, blockhash, lastValidBlockHeight },
-    "confirmed",
-  );
-  if (confirmation.value.err) {
-    throw new Error("The payment failed on Solana, so the comment was not published.");
-  }
   const comment = toComment(
     await apiRequest<ApiComment>(`/comments/${intent.comment.id}/confirm`, {
       method: "POST",
@@ -459,4 +518,78 @@ export async function addPaidComment({
         : state.userComments,
   });
   return comment;
+}
+
+// ----- Creator Piñata (each action is a transaction signed by the connected wallet) -----
+
+function programId() {
+  if (!state.rules) throw new Error("The Piñata rules are still loading. Try again.");
+  return new PublicKey(state.rules.programId);
+}
+
+/**
+ * Opens the creator's next Piñata. The program checks that the creator has no
+ * active one and that the target and early-burst minimum are within the Config ranges.
+ */
+export async function openCreatorPinata(
+  username: string,
+  round: number,
+  targetLamports: number,
+  thresholdBps: number,
+  { wallet, connection, sendTransaction }: WalletInput,
+) {
+  await sendAndConfirm(
+    connection,
+    wallet,
+    sendTransaction,
+    openCreatorPinataInstruction(programId(), wallet, round, targetLamports, thresholdBps),
+  );
+  reloadPinataPage(username);
+}
+
+/**
+ * Bursts the creator's Piñata: the owner can do it from their early-burst
+ * minimum (anyone at 100%). The VRF oracle then picks the winner in a few seconds.
+ */
+export async function burstCreatorPinata(
+  username: string,
+  pinataAddress: string,
+  { wallet, connection, sendTransaction }: WalletInput,
+) {
+  await sendAndConfirm(
+    connection,
+    wallet,
+    sendTransaction,
+    requestCreatorDrawInstruction(programId(), wallet, new PublicKey(pinataAddress)),
+  );
+  reloadPinataPage(username);
+}
+
+/** Pays a drawn Piñata's winner and closes it, so the creator can open the next one. */
+export async function settleCreatorPinata(
+  username: string,
+  creatorWallet: string,
+  pinataAddress: string,
+  winners: string[],
+  { wallet, connection, sendTransaction }: WalletInput,
+) {
+  const rules = state.rules;
+  if (!rules) throw new Error("The Piñata rules are still loading. Try again.");
+  // The platform Piñata open right now (it gets half when nobody was eligible)
+  const platform = await apiRequest<ApiPinataPage>("/pinatas/platform");
+  if (!platform.active) throw new Error("The platform Piñata could not be read. Try again.");
+  await sendAndConfirm(
+    connection,
+    wallet,
+    sendTransaction,
+    settleCreatorPinataInstruction(
+      programId(),
+      new PublicKey(pinataAddress),
+      new PublicKey(creatorWallet),
+      new PublicKey(rules.platformWallet),
+      new PublicKey(platform.active.address),
+      winners.map((winner) => new PublicKey(winner)),
+    ),
+  );
+  reloadPinataPage(username);
 }

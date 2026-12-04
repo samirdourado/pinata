@@ -1,5 +1,5 @@
 /** Base URL of the Pinata API (pinata_back/api). */
-export const API_URL = (
+const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"
 ).replace(/\/$/, "");
 

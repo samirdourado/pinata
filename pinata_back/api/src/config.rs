@@ -10,10 +10,6 @@ pub struct Settings {
     pub frontend_origin: String,
     /// Mark the session cookie `Secure` (HTTPS only). Off for local development.
     pub cookie_secure: bool,
-    /// Folder with the demo creators' keypairs, created by `seed`
-    pub demo_keys_dir: String,
-    /// Wallet that owns the demo profile "samirdourado", so its owner can sign in as it
-    pub demo_owner_wallet: Option<String>,
 }
 
 impl Settings {
@@ -25,8 +21,6 @@ impl Settings {
             rpc_url: var_or("SOLANA_RPC_URL", "https://api.devnet.solana.com"),
             frontend_origin: var_or("FRONTEND_ORIGIN", "http://localhost:3000"),
             cookie_secure: var_or("COOKIE_SECURE", "false") == "true",
-            demo_keys_dir: var_or("DEMO_KEYS_DIR", "keys/demo"),
-            demo_owner_wallet: env::var("DEMO_OWNER_WALLET").ok().filter(|value| !value.is_empty()),
         })
     }
 

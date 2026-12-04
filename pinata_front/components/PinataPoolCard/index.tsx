@@ -3,15 +3,25 @@
 import Image from "next/image";
 import { MonthlyCountdown } from "@/components/MonthlyCountdown";
 import { PinataProgress } from "@/components/PinataProgress";
+import { usePlatformPinata, useRules } from "@/components/SocialProvider";
+import { formatSol, lamportsToSol } from "@/utils/solana";
 
+/** The platform Piñata, read live from Solana through the API. */
 export const PinataPoolCard = () => {
+  const { page, error } = usePlatformPinata();
+  const rules = useRules();
+  const pool = page?.active;
+  const percent = pool ? Math.min(Math.floor((pool.prizeLamports / pool.targetLamports) * 100), 100) : 0;
+  const winners = rules?.platformWinners ?? 3;
+  const poolShare = rules ? rules.platformPoolBps / 100 : 20;
+
   return (
     <section className="w-full rounded-2xl bg-card border border-card-border p-6 shadow-sm relative overflow-hidden transition-all">
       <div className="flex flex-col md:flex-row items-center justify-between gap-6 relative z-10 max-w-6xl">
         <div className="flex-1 space-y-3 text-center md:text-left">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-500/10 text-accent text-xs font-bold border border-pink-500/20">
             <span className="w-2 h-2 rounded-full bg-accent animate-ping" />
-            Monthly draw active
+            {pool?.status === "open" || !pool ? "Monthly draw active" : "Drawing winners"}
           </div>
 
           <h2 className="text-3xl font-black tracking-tight text-foreground flex items-center justify-center md:justify-start gap-2">
@@ -25,9 +35,12 @@ export const PinataPoolCard = () => {
           </h2>
 
           <p className="text-sm text-muted max-w-lg">
-            Every paid comment feeds the Piñata Pool. Once the pinata is full, 3
-            users with valid comments are selected as winners.
+            {poolShare}% of every paid comment feeds the Piñata Pool on Solana. It bursts when
+            it reaches its target, or on the first day of the month, and {winners} different
+            commenters share the prize.
           </p>
+
+          {error && <p className="text-xs text-red-500">{error}</p>}
 
           <div className="flex items-center justify-center md:justify-start gap-6 pt-2">
             <div>
@@ -35,7 +48,7 @@ export const PinataPoolCard = () => {
                 Prize pool
               </span>
               <span className="text-2xl font-black text-primary">
-                0.575 SOL
+                {pool ? formatSol(pool.prizeLamports) : "..."}
               </span>
             </div>
 
@@ -43,10 +56,10 @@ export const PinataPoolCard = () => {
 
             <div>
               <span className="text-xs text-muted uppercase font-semibold block">
-                Eligible commenters
+                Tickets
               </span>
               <span className="text-xl font-bold text-foreground">
-                14 people
+                {pool ? `${pool.ticketCount} ${pool.ticketCount === 1 ? "comment" : "comments"}` : "..."}
               </span>
             </div>
           </div>
@@ -71,11 +84,17 @@ export const PinataPoolCard = () => {
 
             <div className="flex-1 min-w-40 space-y-1">
               <div className="flex justify-between items-center text-xs font-semibold">
-                <span className="text-(--text-muted)">Pool target</span>
-                <span className="text-primary font-bold">85%</span>
+                <span className="text-(--text-muted)">
+                  Pool target{pool ? ` · ${formatSol(pool.targetLamports)}` : ""}
+                </span>
+                <span className="text-primary font-bold">{pool ? `${percent}%` : "..."}</span>
               </div>
 
-              <PinataProgress valueSol={0.85} targetSol={1} />
+              <PinataProgress
+                valueSol={pool ? lamportsToSol(pool.prizeLamports) : 0}
+                targetSol={pool ? lamportsToSol(pool.targetLamports) : 1}
+                thresholdPercent={pool ? pool.thresholdBps / 100 : 60}
+              />
             </div>
           </div>
         </div>

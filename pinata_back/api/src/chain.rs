@@ -92,13 +92,20 @@ impl Chain {
 
     /// The creator's open Piñata, or None if they have no active one.
     pub async fn creator_pinata(&self, creator: &Pubkey) -> ApiResult<Option<PinataView>> {
+        Ok(self.creator_state(creator).await?.0)
+    }
+
+    /// The creator's active Piñata (open, drawing or drawn but not settled yet),
+    /// and the round number `open_creator_pinata` must use next.
+    pub async fn creator_state(&self, creator: &Pubkey) -> ApiResult<(Option<PinataView>, u64)> {
         let Some((profile, _)) = self.account::<CreatorProfile>(&pda::creator_profile(creator)).await? else {
-            return Ok(None);
+            return Ok((None, 1));
         };
+        let next_round = profile.round + 1;
         if !profile.has_active_pinata {
-            return Ok(None);
+            return Ok((None, next_round));
         }
-        self.pinata(&pda::pinata(creator, profile.round)).await
+        Ok((self.pinata(&pda::pinata(creator, profile.round)).await?, next_round))
     }
 
     pub async fn platform_pinata(&self) -> ApiResult<Option<PinataView>> {

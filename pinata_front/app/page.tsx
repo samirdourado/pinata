@@ -2,14 +2,22 @@
 
 import { PinataPoolCard } from "@/components/PinataPoolCard";
 import { FeedPosts } from "@/components/FeedPosts";
-import { useFeed } from "@/components/SocialProvider";
+import { useFeed, useRecentWinners, useRules } from "@/components/SocialProvider";
 import { WalletStatusCard } from "@/components/WalletStatusCard";
-import { RECENT_WINNERS } from "@/data/mockData";
+import { getAuthorName } from "@/utils/author";
+import { formatSol } from "@/utils/solana";
 import { sortPosts } from "@/utils/sortPosts";
 
 export default function Home() {
   const { posts, error } = useFeed();
+  const { winners, error: winnersError } = useRecentWinners();
+  const rules = useRules();
   const trendingPosts = posts && sortPosts(posts, "score").slice(0, 3);
+  // Totals over the posts in the feed (demo comments included)
+  const paidComments = posts?.reduce((total, post) => total + post.commentCount, 0);
+  const paidLamports = posts?.reduce((total, post) => total + post.commentsLamports, 0);
+  const creatorsLamports =
+    paidLamports !== undefined && rules ? (paidLamports * rules.creatorBps) / 10_000 : undefined;
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
@@ -45,15 +53,17 @@ export default function Home() {
                 <li className="flex gap-2">
                   <span>2.</span>
                   <span>
-                    <strong>Fair split:</strong> the fee is shared between the
-                    post creator, the Piñata Pool, and the platform.
+                    <strong>Fair split:</strong> on Solana, the fee is shared
+                    between the post creator, the creator&apos;s Piñata, the
+                    Piñata Pool, and the platform.
                   </span>
                 </li>
                 <li className="flex gap-2">
                   <span>3.</span>
                   <span>
-                    <strong>Reward:</strong> at the end of the week, the pool is
-                    drawn among eligible commenters.
+                    <strong>Reward:</strong> each comment is a ticket. When a
+                    Piñata bursts, a verifiable random draw picks the winners
+                    among the commenters.
                   </span>
                 </li>
               </ul>
@@ -65,12 +75,16 @@ export default function Home() {
               </h4>
               <div className="text-xs text-muted space-y-1">
                 <p>
-                  Filtered comments:{" "}
-                  <strong className="text-foreground">1,420</strong>
+                  Paid comments:{" "}
+                  <strong className="text-foreground">
+                    {paidComments ?? "..."}
+                  </strong>
                 </p>
                 <p>
-                  Total distributed to creators:{" "}
-                  <strong className="text-primary">12.85 SOL</strong>
+                  Paid to creators:{" "}
+                  <strong className="text-primary">
+                    {creatorsLamports === undefined ? "..." : formatSol(creatorsLamports, 3)}
+                  </strong>
                 </p>
               </div>
             </div>
@@ -79,26 +93,41 @@ export default function Home() {
               <h4 className="font-bold text-sm text-foreground">
                 🏆 Recent winners
               </h4>
-              <ul className="space-y-3">
-                {RECENT_WINNERS.map((winner) => (
-                  <li key={winner.handle} className="flex items-center gap-3">
-                    <img
-                      src={winner.avatar}
-                      alt=""
-                      className="w-9 h-9 rounded-full border border-card-border bg-background"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-foreground">
-                        {winner.name}
-                      </p>
-                      <p className="text-[11px] text-muted">@{winner.handle}</p>
-                    </div>
-                    <span className="text-xs font-bold text-success">
-                      {winner.prize} SOL
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              {winnersError ? (
+                <p className="text-xs text-red-500">{winnersError}</p>
+              ) : !winners ? (
+                <p role="status" className="text-xs text-muted">
+                  Loading...
+                </p>
+              ) : winners.length ? (
+                <ul className="space-y-3">
+                  {winners.map((item) => (
+                    <li
+                      key={`${item.wonAt}-${item.winner.wallet}`}
+                      className="flex items-center gap-3"
+                    >
+                      <img
+                        src={item.winner.avatarUrl}
+                        alt=""
+                        className="w-9 h-9 rounded-full border border-card-border bg-background"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-foreground">
+                          {getAuthorName(item.winner)}
+                        </p>
+                        <p className="text-[11px] text-muted">
+                          {item.kind === "platform" ? "Piñata Pool" : "Creator Piñata"}
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold text-success">
+                        {formatSol(item.prizeLamports, 3)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-muted">No draws yet.</p>
+              )}
             </div>
 
             <WalletStatusCard />
