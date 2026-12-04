@@ -6,8 +6,10 @@ import {
   ensureAuthorPosts,
   ensureFeed,
   ensurePinataPage,
+  ensurePlatformPinata,
   ensurePost,
   ensureProfile,
+  ensureRecentWinners,
   ensureRules,
   ensureUserComments,
   getServerSocialSnapshot,
@@ -74,6 +76,19 @@ export function useUserComments(username: string) {
   const comments = state.userComments[username];
   useEffect(() => ensureUserComments(username), [username, comments]);
   return { comments, error: state.errors[`comments:${username}`] };
+}
+
+export function usePlatformPinata() {
+  const state = useSocialState();
+  useEffect(() => ensurePlatformPinata(), [state.platformPinata]);
+  return { page: state.platformPinata, error: state.errors.platform };
+}
+
+/** Latest winners of every Piñata. */
+export function useRecentWinners() {
+  const state = useSocialState();
+  useEffect(() => ensureRecentWinners(), [state.recentWinners]);
+  return { winners: state.recentWinners, error: state.errors.winners };
 }
 
 export function useRules() {

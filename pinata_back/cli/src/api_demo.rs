@@ -69,7 +69,7 @@ pub fn run(chain: &Client, api: &str) -> Result<()> {
             (status, body) => return Err(format!("{status}: {body}").into()),
         }
     }
-    let intent = intent.ok_or("no post can receive comments: run `pinata-cli demo-pinatas` first")?;
+    let intent = intent.ok_or("no post can receive comments: its author must open a Piñata first (Create Piñata on the dashboard)")?;
     let comment_id = text(&intent["comment"], "id")?;
     println!("   pending comment {comment_id}, paying {}", sol(amount));
 

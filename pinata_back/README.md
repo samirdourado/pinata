@@ -11,10 +11,10 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
 [Português](#-português)
 
 > [!NOTE]
-> **Status: phase 3 of 5.**
+> **Status: phase 4 of 5.**
 > - The program is deployed to Devnet and was tested there with the real MagicBlock oracle.
-> - The API runs with PostgreSQL and the demo data.
-> - The frontend still uses simulated payments and `localStorage`.
+> - The API runs with PostgreSQL.
+> - The frontend signs in with the wallet, pays comments on-chain, and opens, bursts and pays out creator Piñatas.
 >
 > Next phases: frontend integration, then draw automation.
 
@@ -47,7 +47,7 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
 | --- | --- |
 | `POST /auth/nonce` · `POST /auth/verify` · `POST /auth/logout` | Wallet sign-in: get the message, send the signature, sign out |
 | `GET /me` · `PATCH /me` | Signed-in account; set username, name and bio |
-| `GET /users/{username}` · `GET /users/{username}/pinata` · `GET /users/{username}/comments` | Public profile; open Piñata and latest winners; latest comments paid by that wallet |
+| `GET /users/{username}` · `GET /users/{username}/pinata` · `GET /users/{username}/comments` | Public profile; active Piñata, latest winners and the next round to open; latest comments paid by that wallet |
 | `GET /posts?author=&before=&limit=` · `POST /posts` | Feed (newest first, paginated, with each post's 2 newest comments); new post |
 | `GET /posts/{id}` · `POST /posts/{id}/vote` | Post with its comments; like (1), dislike (-1) or remove (0) |
 | `POST /posts/{id}/comments` · `POST /comments/{id}/confirm` | Start a paid comment; confirm it with the transaction signature |
@@ -57,7 +57,7 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
 
 ```text
 Anchor.toml                  Anchor workspace (program id, test script, build hook)
-keys/                        Keypairs: program, deploy/admin, test wallets, demo profiles (git-ignored, never commit them)
+keys/                        Keypairs: program, deploy/admin, test wallets (git-ignored, never commit them)
 docs/DESIGN.md               Architecture, business rules and decisions
 programs/pinata/src/
   lib.rs                     Instruction list
@@ -69,9 +69,9 @@ programs/pinata/src/
 programs/pinata/tests/       LiteSVM tests; fixtures/ has the MagicBlock VRF program dumped from Devnet
 api/
   migrations/                Database schema (applied when the API starts)
-  src/                       auth, users, posts, comments, pinatas, chain (Solana reads), seed (demo data)
+  src/                       auth, users, posts, comments, pinatas, chain (Solana reads)
   Dockerfile, .env.example
-cli/                         Devnet client: init, status, draw-demo, demo-pinatas, api-demo
+cli/                         Devnet client: init, status, draw-demo, api-demo
 ```
 
 ### Build and test (Docker)
@@ -92,25 +92,21 @@ The program keypair in `keys/` defines the program address (`CThrD6V4TBegostJqwo
 
 ```bash
 docker compose --profile api up --build -d db api                            # PostgreSQL (host port 5433) + API on http://localhost:8080
-docker compose run --rm anchor cargo run -q -p pinata-api -- seed       # demo data (--reset to recreate it)
-docker compose run --rm anchor cargo run -q -p pinata-cli -- demo-pinatas            # open Devnet Piñatas for the demo profiles
 docker compose run --rm anchor cargo run -q -p pinata-cli -- api-demo http://api:8080   # end-to-end test against the API
 docker compose --profile api down                                       # stop (the data stays in the pinata-db volume)
 ```
 
 - **The API applies its migrations when it starts.**
-- **`seed`** loads the profiles, posts, comments and winners from the web app's demo data.
-  - Each demo profile gets a wallet whose keypair is saved in `keys/demo/`.
-  - The profile `samirdourado` uses `DEMO_OWNER_WALLET` from `pinata_back/.env` when it is set, so its owner can sign in as that profile.
-  - Demo comments and winners were never paid on-chain, so they have no transaction signature.
-- **`demo-pinatas`** opens a real Devnet Piñata for each demo profile (target 1 SOL, early burst from 60%), so their posts can receive real paid comments.
-- **`api-demo`** does what the web app will do, with a test wallet instead of Phantom:
+- **The database starts empty:** accounts, posts and comments are created through the app.
+- **`api-demo`** does what the web app does (it needs a post whose author has an open Piñata), with a test wallet instead of Phantom:
   1. sign in by signing the message;
   2. comment on a post, paying on Devnet;
   3. let the API confirm the payment;
   4. like the post.
 
-Settings are environment variables; `api/.env.example` lists them. To use your own PostgreSQL instead of the container, point `DATABASE_URL` at it.
+Settings are environment variables; `api/.env.example` lists them with their defaults. Copy it to `pinata_back/.env` for runs on your machine (`cargo run -p pinata-api`). Variables already set win, so in Docker the `DATABASE_URL` and `FRONTEND_ORIGIN` from `compose.yaml` are used. To use your own PostgreSQL instead of the container, point `DATABASE_URL` at it.
+
+To browse the database (DBeaver, pgAdmin, psql), connect to `localhost`, port `5433`, database `pinata`, user `pinata`, password `pinata` (development only), schema `public`. Inside Docker the host is `db` and the port 5432.
 
 ### Devnet
 
@@ -151,10 +147,10 @@ Backend do [Pinata](../README.md), em Rust:
 O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/DESIGN.md).
 
 > [!NOTE]
-> **Status: fase 3 de 5.**
+> **Status: fase 4 de 5.**
 > - O programa está publicado na Devnet e foi testado lá com o oráculo real da MagicBlock.
-> - A API roda com PostgreSQL e os dados de demonstração.
-> - O frontend continua com pagamentos simulados e `localStorage`.
+> - A API roda com PostgreSQL.
+> - O frontend entra com a carteira, paga os comentários on-chain e abre, estoura e paga as Piñatas dos criadores.
 >
 > Próximas fases: integração com o frontend e automação dos sorteios.
 
@@ -185,7 +181,7 @@ O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/
 | --- | --- |
 | `POST /auth/nonce` · `POST /auth/verify` · `POST /auth/logout` | Login com a carteira: pegar a mensagem, enviar a assinatura, sair |
 | `GET /me` · `PATCH /me` | Conta logada; definir usuário, nome e bio |
-| `GET /users/{username}` · `GET /users/{username}/pinata` · `GET /users/{username}/comments` | Perfil público; Piñata aberta e últimos vencedores; últimos comentários pagos por aquela carteira |
+| `GET /users/{username}` · `GET /users/{username}/pinata` · `GET /users/{username}/comments` | Perfil público; Piñata ativa, últimos vencedores e a próxima rodada a abrir; últimos comentários pagos por aquela carteira |
 | `GET /posts?author=&before=&limit=` · `POST /posts` | Feed (mais novos primeiro, paginado, com os 2 comentários mais novos de cada post); novo post |
 | `GET /posts/{id}` · `POST /posts/{id}/vote` | Post com os comentários; curtir (1), não curtir (-1) ou remover (0) |
 | `POST /posts/{id}/comments` · `POST /comments/{id}/confirm` | Iniciar um comentário pago; confirmar com a assinatura da transação |
@@ -195,7 +191,7 @@ O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/
 
 ```text
 Anchor.toml                  Workspace do Anchor (id do programa, script de teste, hook de build)
-keys/                        Chaves: programa, deploy/admin, carteiras de teste, perfis de demonstração (fora do Git, nunca faça commit)
+keys/                        Chaves: programa, deploy/admin, carteiras de teste (fora do Git, nunca faça commit)
 docs/DESIGN.md               Arquitetura, regras de negócio e decisões
 programs/pinata/src/
   lib.rs                     Lista de instruções
@@ -207,9 +203,9 @@ programs/pinata/src/
 programs/pinata/tests/       Testes com LiteSVM; fixtures/ tem o programa VRF da MagicBlock copiado da Devnet
 api/
   migrations/                Esquema do banco (aplicado quando a API inicia)
-  src/                       auth, users, posts, comments, pinatas, chain (leituras da Solana), seed (dados de demonstração)
+  src/                       auth, users, posts, comments, pinatas, chain (leituras da Solana)
   Dockerfile, .env.example
-cli/                         Cliente da Devnet: init, status, draw-demo, demo-pinatas, api-demo
+cli/                         Cliente da Devnet: init, status, draw-demo, api-demo
 ```
 
 ### Compilar e testar (Docker)
@@ -230,25 +226,21 @@ A chave do programa em `keys/` define o endereço do programa (`CThrD6V4TBegostJ
 
 ```bash
 docker compose --profile api up --build -d db api                            # PostgreSQL (porta 5433 no host) + API em http://localhost:8080
-docker compose run --rm anchor cargo run -q -p pinata-api -- seed       # dados de demonstração (--reset para recriar)
-docker compose run --rm anchor cargo run -q -p pinata-cli -- demo-pinatas            # abre Piñatas na Devnet para os perfis de demonstração
 docker compose run --rm anchor cargo run -q -p pinata-cli -- api-demo http://api:8080   # teste de ponta a ponta contra a API
 docker compose --profile api down                                       # para tudo (os dados ficam no volume pinata-db)
 ```
 
 - **A API aplica as migrations quando inicia.**
-- **O `seed`** carrega os perfis, posts, comentários e vencedores dos dados de demonstração do app.
-  - Cada perfil de demonstração ganha uma carteira, com a chave salva em `keys/demo/`.
-  - O perfil `samirdourado` usa o `DEMO_OWNER_WALLET` do `pinata_back/.env` quando ele está definido, para que o dono entre com esse perfil.
-  - Os comentários e vencedores de demonstração nunca foram pagos on-chain, então não têm assinatura de transação.
-- **O `demo-pinatas`** abre uma Piñata real na Devnet para cada perfil de demonstração (meta de 1 SOL, estouro antecipado a partir de 60%), para que os posts deles recebam comentários pagos de verdade.
-- **O `api-demo`** faz o que o app vai fazer, com uma carteira de teste no lugar do Phantom:
+- **O banco começa vazio:** contas, posts e comentários são criados pelo app.
+- **O `api-demo`** faz o que o app faz (ele precisa de um post cujo autor tenha uma Piñata aberta), com uma carteira de teste no lugar do Phantom:
   1. login assinando a mensagem;
   2. comentário num post, pago na Devnet;
   3. confirmação do pagamento pela API;
   4. curtida no post.
 
-As configurações são variáveis de ambiente, listadas em `api/.env.example`. Para usar o seu PostgreSQL em vez do container, aponte o `DATABASE_URL` para ele.
+As configurações são variáveis de ambiente, listadas com os valores padrão em `api/.env.example`. Copie o arquivo para `pinata_back/.env` para rodar na sua máquina (`cargo run -p pinata-api`). Variáveis já definidas têm prioridade, então no Docker valem o `DATABASE_URL` e o `FRONTEND_ORIGIN` do `compose.yaml`. Para usar o seu PostgreSQL em vez do container, aponte o `DATABASE_URL` para ele.
+
+Para ver o banco (DBeaver, pgAdmin, psql), conecte em `localhost`, porta `5433`, banco `pinata`, usuário `pinata`, senha `pinata` (só para desenvolvimento), schema `public`. Dentro do Docker o host é `db` e a porta 5432.
 
 ### Devnet
 

@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { CreatorPinataStatus } from "@/components/CreatorPinataStatus";
+import { CreatorPinataManager } from "@/components/CreatorPinataManager";
 import { RelativeTime } from "@/components/RelativeTime";
 import {
   useAuthorPosts,
@@ -33,10 +33,18 @@ export default function DashboardPage() {
     );
   }
 
-  return <Dashboard username={user.username} displayName={user.displayName} />;
+  return <Dashboard username={user.username} displayName={user.displayName} wallet={user.wallet} />;
 }
 
-function Dashboard({ username, displayName }: { username: string; displayName: string }) {
+function Dashboard({
+  username,
+  displayName,
+  wallet,
+}: {
+  username: string;
+  displayName: string;
+  wallet: string;
+}) {
   const { posts } = useAuthorPosts(username);
   const { comments, error: commentsError } = useUserComments(username);
   const { page: pinataPage } = usePinataPage(username);
@@ -207,7 +215,7 @@ function Dashboard({ username, displayName }: { username: string; displayName: s
               </div>
             </div>
             <div className="mt-4">
-              <CreatorPinataStatus username={username} isOwner />
+              <CreatorPinataManager username={username} wallet={wallet} />
             </div>
           </section>
 

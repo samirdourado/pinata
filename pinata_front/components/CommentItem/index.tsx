@@ -50,7 +50,7 @@ export const CommentItem = ({ comment }: { comment: iComment }) => {
             </a>
           ) : (
             <span className="mt-2 inline-block text-[10px] font-mono font-semibold text-success">
-              ✓ Paid: {formatSol(comment.amountLamports)} (demo)
+              ✓ Paid: {formatSol(comment.amountLamports)}
             </span>
           )}
         </div>

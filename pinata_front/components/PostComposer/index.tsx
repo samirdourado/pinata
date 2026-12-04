@@ -7,6 +7,7 @@ import { WalletModal } from "@/components/WalletModal";
 import { iPost } from "@/interface/post";
 import { addPaidComment } from "@/utils/socialStore";
 import { lamportsToSol, solToLamports } from "@/utils/solana";
+import { getTransactionErrorMessage } from "@/utils/walletErrors";
 
 interface PostComposerProps {
   post: iPost;
@@ -20,17 +21,6 @@ const STEP_LABELS: Record<PaymentStep, string> = {
   signing: "Approve in your wallet...",
   confirming: "Confirming payment...",
 };
-
-function getPaymentErrorMessage(error: unknown) {
-  const message = error instanceof Error ? error.message : "";
-  if (/reject|denied|cancel/i.test(message)) {
-    return "The payment was cancelled in the wallet. The comment was not published.";
-  }
-  if (/insufficient|0x1\b|debit an account/i.test(message)) {
-    return "This wallet does not have enough Devnet SOL for this comment and the network fee.";
-  }
-  return message || "The comment could not be published.";
-}
 
 /** A paid comment: the connected wallet pays it on Solana, then the API publishes it. */
 export const PostComposer = ({
@@ -75,7 +65,7 @@ export const PostComposer = ({
       setContent("");
       setAmount("");
     } catch (paymentError) {
-      setError(getPaymentErrorMessage(paymentError));
+      setError(getTransactionErrorMessage(paymentError, "The comment could not be published."));
     } finally {
       setStep(null);
     }

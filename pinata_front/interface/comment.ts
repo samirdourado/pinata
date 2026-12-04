@@ -6,7 +6,7 @@ export interface iComment {
   content: string;
   amountLamports: number;
   createdAt: string;
-  /** Payment transaction; null for demo comments, which were never paid on-chain */
+  /** Payment transaction */
   txSignature: string | null;
   author: iAuthor;
 }
