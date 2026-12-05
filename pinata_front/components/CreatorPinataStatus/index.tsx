@@ -44,7 +44,7 @@ export const CreatorPinataStatus = ({ username, isOwner = false }: CreatorPinata
     status === "drawing"
       ? "Burst! Waiting for the verifiable random draw..."
       : status === "drawn"
-        ? "Winner drawn. Waiting for the prize to be paid."
+        ? "Winner drawn. The prize is being paid automatically."
         : prizeLamports >= thresholdLamports
           ? isOwner
             ? "Your Piñata reached your early-burst minimum."

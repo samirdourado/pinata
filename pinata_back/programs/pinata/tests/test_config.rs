@@ -25,6 +25,15 @@ fn initialize_creates_config_and_first_platform_round() {
 }
 
 #[test]
+fn initialize_rejects_anyone_but_the_upgrade_authority() {
+    let mut env = TestEnv::bare();
+    // Someone else races to initialize right after the deploy
+    env.admin = env.funded_wallet(10);
+    let params = default_params(env.platform_wallet.pubkey());
+    assert_error(env.initialize(params), "NotUpgradeAuthority");
+}
+
+#[test]
 fn initialize_rejects_split_not_adding_to_100_percent() {
     let mut env = TestEnv::bare();
     let mut params = default_params(env.platform_wallet.pubkey());

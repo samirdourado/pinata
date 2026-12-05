@@ -18,7 +18,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Prototype status: real sign-in and real paid comments, on Devnet.** You sign in with a Solana wallet (Phantom, Solflare, Backpack, Trust Wallet, or any other Wallet Standard wallet): it signs a free message and the Rust API (`pinata_back/api`) opens the session. Posts, comments, votes, and profiles live in the API's PostgreSQL. **A paid comment is a real Devnet transaction** to the Pinata program, signed by the wallet and checked by the API before the comment is published. Creators open, burst, and pay out their Piñatas from the app with real transactions; the automatic draws are the next milestone (see [Roadmap](#roadmap)).
+> **Prototype status: everything is real, on Devnet.** You sign in with a Solana wallet (Phantom, Solflare, Backpack, Trust Wallet, or any other Wallet Standard wallet): it signs a free message and the Rust API (`pinata_back/api`) opens the session. Posts, comments, votes, and profiles live in the API's PostgreSQL. **A paid comment is a real Devnet transaction** to the Pinata program, signed by the wallet and checked by the API before the comment is published. Creators open and burst their Piñatas from the app with real transactions, and an automation service (the crank) bursts full Piñatas, pays the winners, and records them. The code is ready for mainnet; only the launch is pending (see [Roadmap](#roadmap)).
 
 ---
 
@@ -46,13 +46,14 @@ Creators earn from conversation, commenters are rewarded for showing up, and qua
 | Personal dashboard (posts, paid comments, comment value, Piñata, rewards) | ✅ Working |
 | Free posts, paid comments with a chosen value (min 0.005 SOL) | ✅ Working, paid on **Solana Devnet** |
 | Upvotes/downvotes and trending ranking | ✅ Working |
-| Creator Piñata: open, burst (VRF draw), pay the winner | ✅ Working, on **Solana Devnet** |
+| Creator Piñata: open, burst (VRF draw), automatic payout to the winner | ✅ Working, on **Solana Devnet** |
+| Automatic bursts at 100%, platform Piñata on the 1st of the month, winner history | ✅ Working (crank service) |
 | Platform Piñata Pool card with monthly countdown, latest winners | ✅ Working, read from Solana and the API |
 | Profile editing and public profiles | ✅ Working |
-| Persistence after refresh (accounts, posts, votes, comments, Piñata history) | ✅ Working in the same browser |
-| Solana wallet connection (Wallet Adapter, Devnet) with real balance | ✅ Working, read-only (no signatures yet) |
+| Persistence (accounts, posts, votes, comments, Piñata history) | ✅ Working, in PostgreSQL and on Solana |
+| Solana wallet connection (Wallet Adapter, Devnet) with real balance, signatures and payments | ✅ Working |
 | Supported wallets page (`/wallets`) with detection and Devnet faucet guide | ✅ Working |
-| On-chain fees, Piñata vaults, and draws | ⏳ Roadmap |
+| On-chain fees, Piñata vaults, and verifiable draws (MagicBlock VRF) | ✅ Working, on **Solana Devnet** |
 
 ### Blockchain and tools
 
@@ -63,7 +64,8 @@ Creators earn from conversation, commenters are rewarded for showing up, and qua
 - **Auth:** Sign In With Solana (the wallet signs a message), checked by the API, which keeps the session in an HttpOnly cookie
 - **Hosting:** Vercel
 - **Containers:** Docker and Docker Compose (production image and development server)
-- **Planned Solana stack:** Anchor program with PDAs for fee splits and Piñata vaults, verifiable randomness (e.g. Switchboard VRF) for fair draws, SPL tokens (USDC and community tokens), Solana Actions and Blinks for paid comments anywhere on the web
+- **On-chain:** Anchor program (Rust) with PDAs for fee splits and Piñata vaults, and MagicBlock VRF for fair draws; Rust API (Axum, PostgreSQL) and a Rust crank for the automatic draws
+- **Planned:** SPL tokens (USDC and community tokens), Solana Actions and Blinks for paid comments anywhere on the web
 
 ### Composability
 
@@ -88,9 +90,9 @@ Pinata is designed around Solana primitives, so each piece can plug into the wid
 1. ✅ Frontend MVP: feed, trending, profiles, paid comments, Creator Piñata, Platform Pool UI
 2. ✅ Accounts: registration, sign-in, dashboard, local persistence
 3. ✅ Real wallet connection with Solana Wallet Adapter on Devnet (address and balance)
-4. 🚧 Anchor program: comment payments, fee split, Piñata vaults in PDAs, MagicBlock VRF draws (deployed to Devnet and tested with a real VRF draw, not wired to the frontend yet; see [pinata_back](pinata_back/README.md))
-5. ⏳ Verifiable randomness for Piñata and Platform Pool draws
-6. 🚧 API (Rust, Axum, PostgreSQL): sign-in with the wallet, posts, comments checked against their on-chain payment, votes, and Piñatas (the frontend uses it for everything)
+4. ✅ Anchor program: comment payments, fee split, Piñata vaults in PDAs, MagicBlock VRF draws (on Devnet; see [pinata_back](pinata_back/README.md))
+5. ✅ Verifiable randomness for Piñata and Platform Pool draws, with automatic bursts and payouts (crank)
+6. ✅ API (Rust, Axum, PostgreSQL): sign-in with the wallet, posts, comments checked against their on-chain payment, votes, and Piñatas
 7. ⏳ Blinks for paid comments, USDC support
 8. ⏳ Creator pilot in Brazil, then mainnet
 
@@ -124,7 +126,14 @@ pinata/
 **With Docker (recommended).** You only need [Docker](https://docs.docker.com/get-docker/) with Compose; Node.js is not required. Run these from the repository root:
 
 ```bash
-# Production build, the same app that runs on the live site
+# Once: copy the settings, then set POSTGRES_PASSWORD (long and random) in pinata_back/.env
+cp pinata_back/.env.example pinata_back/.env
+cp pinata_front/.env.example pinata_front/.env
+
+# Backend: PostgreSQL, the API and the crank (see pinata_back/README.md)
+docker compose --profile api up --build -d db api crank
+
+# Production build of the web app
 docker compose up --build        # add -d to run in the background
 
 # Development server with hot reload
@@ -148,16 +157,14 @@ npm install
 npm run dev
 ```
 
-Either way, open http://localhost:3000, create an account, and explore. To try the Piñata burst, create a post with one account, sign out, comment on it with a second account, then sign back in with the first account and open the dashboard.
-
-To connect a wallet, install a Solana wallet such as [Phantom](https://phantom.com/download), sign in, and click **Connect Wallet**. The **Solana wallets** card on the home page opens [`/wallets`](https://pinata-zeta.vercel.app/wallets), which lists the supported wallets, shows which ones your browser has, and links to the [Solana Faucet](https://faucet.solana.com) for free Devnet SOL.
+Either way, open http://localhost:3000 and sign in with a Solana wallet such as [Phantom](https://phantom.com/download), set to Devnet. To try a full Piñata round, follow "Try the full flow" in [pinata_front](pinata_front/README.md). The **Solana wallets** card on the home page opens [`/wallets`](https://pinata-zeta.vercel.app/wallets), which lists the supported wallets, shows which ones your browser has, and links to the [Solana Faucet](https://faucet.solana.com) for free Devnet SOL.
 
 ---
 
 ## 🇧🇷 Português
 
 > [!IMPORTANT]
-> **Status do protótipo: login real e comentários pagos de verdade, na Devnet.** Você entra com uma carteira Solana (Phantom, Solflare, Backpack, Trust Wallet ou qualquer outra compatível com o Wallet Standard): ela assina uma mensagem grátis e a API em Rust (`pinata_back/api`) abre a sessão. Posts, comentários, votos e perfis ficam no PostgreSQL da API. **Um comentário pago é uma transação real na Devnet** para o programa do Pinata, assinada pela carteira e conferida pela API antes de o comentário ser publicado. Os criadores abrem, estouram e pagam as Piñatas pelo app com transações reais; os sorteios automáticos são o próximo marco (veja o [Roadmap](#roadmap-1)).
+> **Status do protótipo: tudo é real, na Devnet.** Você entra com uma carteira Solana (Phantom, Solflare, Backpack, Trust Wallet ou qualquer outra compatível com o Wallet Standard): ela assina uma mensagem grátis e a API em Rust (`pinata_back/api`) abre a sessão. Posts, comentários, votos e perfis ficam no PostgreSQL da API. **Um comentário pago é uma transação real na Devnet** para o programa do Pinata, assinada pela carteira e conferida pela API antes de o comentário ser publicado. Os criadores abrem e estouram as Piñatas pelo app com transações reais, e um serviço de automação (o crank) estoura as Piñatas cheias, paga os vencedores e os registra. O código está pronto para a mainnet; só falta o lançamento (veja o [Roadmap](#roadmap-1)).
 
 ### O que é o Pinata?
 
@@ -181,13 +188,14 @@ Criadores ganham com a conversa, comentaristas são recompensados por participar
 | Dashboard pessoal (posts, comentários pagos, valor, Piñata, recompensas) | ✅ Funcionando |
 | Posts grátis e comentários pagos com valor escolhido (mín. 0,005 SOL) | ✅ Funcionando, pago na **Solana Devnet** |
 | Votos positivos/negativos e ranking de posts em alta | ✅ Funcionando |
-| Piñata do Criador: abrir, estourar (sorteio VRF), pagar o vencedor | ✅ Funcionando, na **Solana Devnet** |
+| Piñata do Criador: abrir, estourar (sorteio VRF), pagamento automático ao vencedor | ✅ Funcionando, na **Solana Devnet** |
+| Estouros automáticos em 100%, Piñata da plataforma no dia 1º, histórico de vencedores | ✅ Funcionando (serviço crank) |
 | Card do Piñata Pool da plataforma com contagem regressiva mensal, últimos vencedores | ✅ Funcionando, lido da Solana e da API |
 | Edição de perfil e perfis públicos | ✅ Funcionando |
-| Persistência após recarregar (contas, posts, votos, comentários, histórico) | ✅ Funcionando no mesmo navegador |
-| Conexão de carteira Solana (Wallet Adapter, Devnet) com saldo real | ✅ Funcionando, somente leitura (sem assinaturas ainda) |
+| Persistência (contas, posts, votos, comentários, histórico) | ✅ Funcionando, no PostgreSQL e na Solana |
+| Conexão de carteira Solana (Wallet Adapter, Devnet) com saldo real, assinaturas e pagamentos | ✅ Funcionando |
 | Página de carteiras compatíveis (`/wallets`) com detecção e guia de faucet da Devnet | ✅ Funcionando |
-| Taxas, cofres da Piñata e sorteios on-chain | ⏳ Roadmap |
+| Taxas, cofres da Piñata e sorteios verificáveis on-chain (VRF da MagicBlock) | ✅ Funcionando, na **Solana Devnet** |
 
 ### Blockchain e ferramentas
 
@@ -198,7 +206,8 @@ Criadores ganham com a conversa, comentaristas são recompensados por participar
 - **Autenticação:** Sign In With Solana (a carteira assina uma mensagem), conferida pela API, que guarda a sessão num cookie HttpOnly
 - **Hospedagem:** Vercel
 - **Containers:** Docker e Docker Compose (imagem de produção e servidor de desenvolvimento)
-- **Stack Solana planejada:** programa Anchor com PDAs para divisão de taxas e cofres da Piñata, aleatoriedade verificável (ex.: Switchboard VRF) para sorteios justos, tokens SPL (USDC e tokens de comunidade), Solana Actions e Blinks para comentários pagos em qualquer lugar da web
+- **On-chain:** programa Anchor (Rust) com PDAs para a divisão das taxas e os cofres da Piñata, e VRF da MagicBlock para sorteios justos; API em Rust (Axum, PostgreSQL) e um crank em Rust para os sorteios automáticos
+- **Planejado:** tokens SPL (USDC e tokens de comunidade), Solana Actions e Blinks para comentários pagos em qualquer lugar da web
 
 ### Composabilidade
 
@@ -223,9 +232,9 @@ O Pinata foi pensado sobre primitivas da Solana, para que cada parte se conecte 
 1. ✅ MVP de frontend: feed, posts em alta, perfis, comentários pagos, Piñata do Criador, interface do Pool da plataforma
 2. ✅ Contas: cadastro, login, dashboard, persistência local
 3. ✅ Conexão real de carteira com Solana Wallet Adapter na Devnet (endereço e saldo)
-4. 🚧 Programa Anchor: pagamento de comentários, divisão de taxas, cofres da Piñata em PDAs, sorteios com a VRF da MagicBlock (publicado na Devnet e testado com um sorteio real da VRF, ainda não ligado ao frontend; veja a [pinata_back](pinata_back/README.md))
-5. ⏳ Aleatoriedade verificável nos sorteios da Piñata e do Pool
-6. 🚧 API (Rust, Axum, PostgreSQL): login com a carteira, posts, comentários conferidos contra o pagamento on-chain, votos e Piñatas (o frontend a usa para tudo)
+4. ✅ Programa Anchor: pagamento de comentários, divisão de taxas, cofres da Piñata em PDAs, sorteios com a VRF da MagicBlock (na Devnet; veja a [pinata_back](pinata_back/README.md))
+5. ✅ Aleatoriedade verificável nos sorteios da Piñata e do Pool, com estouros e pagamentos automáticos (crank)
+6. ✅ API (Rust, Axum, PostgreSQL): login com a carteira, posts, comentários conferidos contra o pagamento on-chain, votos e Piñatas
 7. ⏳ Blinks para comentários pagos, suporte a USDC
 8. ⏳ Piloto com criadores no Brasil e, depois, mainnet
 
@@ -249,7 +258,14 @@ O pitch e a demo estão no YouTube, com narração e legendas em inglês. Os arq
 **Com Docker (recomendado).** Você só precisa do [Docker](https://docs.docker.com/get-docker/) com Compose; não é preciso ter Node.js. Rode na raiz do repositório:
 
 ```bash
-# Build de produção, o mesmo app que roda no site publicado
+# Uma vez: copie as configurações e defina o POSTGRES_PASSWORD (longo e aleatório) no pinata_back/.env
+cp pinata_back/.env.example pinata_back/.env
+cp pinata_front/.env.example pinata_front/.env
+
+# Backend: PostgreSQL, a API e o crank (veja a pinata_back/README.md)
+docker compose --profile api up --build -d db api crank
+
+# Build de produção do app
 docker compose up --build        # adicione -d para rodar em segundo plano
 
 # Servidor de desenvolvimento com hot reload
@@ -273,9 +289,7 @@ npm install
 npm run dev
 ```
 
-Em qualquer um dos casos, abra http://localhost:3000, crie uma conta e explore. Para testar o estouro da Piñata, crie um post com uma conta, saia, comente nele com uma segunda conta e depois entre de novo com a primeira conta e abra o dashboard.
-
-Para conectar uma carteira, instale uma carteira Solana como a [Phantom](https://phantom.com/download), entre na sua conta e clique em **Connect Wallet**. O card **Solana wallets** na home abre a página [`/wallets`](https://pinata-zeta.vercel.app/wallets), que lista as carteiras compatíveis, mostra quais o seu navegador tem e leva ao [Solana Faucet](https://faucet.solana.com) para pegar SOL de Devnet de graça.
+Em qualquer um dos casos, abra http://localhost:3000 e entre com uma carteira Solana como a [Phantom](https://phantom.com/download), na Devnet. Para testar uma rodada completa da Piñata, siga o "Teste o fluxo completo" da [pinata_front](pinata_front/README.md). O card **Solana wallets** na home abre a página [`/wallets`](https://pinata-zeta.vercel.app/wallets), que lista as carteiras compatíveis, mostra quais o seu navegador tem e leva ao [Solana Faucet](https://faucet.solana.com) para pegar SOL de Devnet de graça.
 
 ## License
 

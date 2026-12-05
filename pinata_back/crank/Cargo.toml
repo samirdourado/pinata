@@ -1,0 +1,26 @@
+[package]
+name = "pinata-crank"
+version = "0.1.0"
+description = "Pinata automation: bursts full Piñatas, pays the winners and records them"
+edition = "2021"
+publish = false
+
+[dependencies]
+# no-entrypoint: use the program as a library (state, addresses, instructions)
+pinata = { path = "../programs/pinata", features = ["no-entrypoint"] }
+anchor-lang = "1.2.2"
+
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dotenvy = "0.15"
+
+solana-rpc-client = "3.1"
+solana-rpc-client-api = "3.1"
+solana-account-decoder-client-types = "3.1"
+solana-commitment-config = "3"
+solana-keypair = "3.0.1"
+solana-signer = "3.0.0"
+solana-transaction = "3.0.2"

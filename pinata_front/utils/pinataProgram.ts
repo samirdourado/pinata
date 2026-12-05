@@ -23,7 +23,6 @@ const DISCRIMINATORS = {
   open_creator_pinata: [125, 174, 17, 168, 107, 222, 160, 187],
   pay_comment: [103, 47, 40, 168, 180, 43, 239, 146],
   request_creator_draw: [214, 179, 217, 133, 190, 157, 250, 219],
-  settle: [175, 42, 185, 87, 144, 131, 102, 212],
 };
 
 // MagicBlock VRF (ephemeral-vrf-sdk consts): its program and the oracle queue
@@ -158,34 +157,6 @@ export function requestCreatorDrawInstruction(
       readonly(SystemProgram.programId),
     ],
     data: instructionData("request_creator_draw"),
-  });
-}
-
-/**
- * Pays a drawn creator Piñata's winners and closes it. Anyone can send it;
- * the winners go in as extra writable accounts. `rentPayer` is the creator,
- * who paid the account's rent when opening it.
- */
-export function settleCreatorPinataInstruction(
-  programId: PublicKey,
-  pinata: PublicKey,
-  creator: PublicKey,
-  platformWallet: PublicKey,
-  platformPinata: PublicKey,
-  winners: PublicKey[],
-) {
-  return new TransactionInstruction({
-    programId,
-    keys: [
-      readonly(configPda(programId)),
-      writable(pinata),
-      writable(creator),
-      writable(platformWallet),
-      writable(platformPinata),
-      writable(creatorProfilePda(programId, creator)),
-      ...winners.map((winner) => writable(winner)),
-    ],
-    data: instructionData("settle"),
   });
 }
 

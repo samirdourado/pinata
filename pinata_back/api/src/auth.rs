@@ -57,10 +57,11 @@ pub async fn nonce(State(state): State<AppState>, Json(input): Json<NonceRequest
     let message = format!(
         "{domain} wants you to sign in with your Solana account:\n{wallet}\n\n\
          Sign in to Pinata. This is free and does not move any SOL.\n\n\
-         URI: {uri}\nVersion: 1\nChain ID: devnet\nNonce: {nonce}\n\
+         URI: {uri}\nVersion: 1\nChain ID: {cluster}\nNonce: {nonce}\n\
          Issued At: {issued}\nExpiration Time: {expires}",
         domain = state.settings.app_domain(),
         uri = state.settings.frontend_origin,
+        cluster = state.settings.solana_cluster,
         issued = issued_at.to_rfc3339(),
         expires = expires_at.to_rfc3339(),
     );

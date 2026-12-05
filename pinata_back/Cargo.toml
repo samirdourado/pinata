@@ -2,7 +2,8 @@
 members = [
     "programs/*",
     "cli",
-    "api"
+    "api",
+    "crank"
 ]
 resolver = "2"
 

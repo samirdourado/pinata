@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { WalletSignInButton } from "@/components/WalletSignInButton";
 import { profileUpdateSchema, ProfileUpdateInput } from "@/utils/authStore";
-import { shortenAddress } from "@/utils/solana";
+import { IS_DEVNET, shortenAddress, SOLANA_CLUSTER_LABEL } from "@/utils/solana";
 
 /**
  * Wallet sign-in: connect a wallet, sign a free message, and on the first
@@ -91,7 +91,7 @@ export function WalletSignIn() {
             </p>
           </div>
           <p className="relative z-10 text-xs text-slate-400">
-            Solana Devnet · Your wallet is your account, no password needed
+            Solana {SOLANA_CLUSTER_LABEL} · Your wallet is your account, no password needed
           </p>
         </aside>
 
@@ -228,8 +228,8 @@ export function WalletSignIn() {
                   No wallet yet?{" "}
                   <Link href="/wallets" className="font-bold text-primary hover:underline">
                     See supported wallets
-                  </Link>{" "}
-                  and get free Devnet SOL.
+                  </Link>
+                  {IS_DEVNET ? " and get free Devnet SOL." : "."}
                 </p>
               </>
             )}

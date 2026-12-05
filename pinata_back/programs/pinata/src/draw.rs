@@ -14,8 +14,8 @@ struct SplitMix64(u64);
 impl SplitMix64 {
     fn from_randomness(randomness: &[u8; 32]) -> Self {
         let mut seed = 0u64;
-        for (i, chunk) in randomness.chunks_exact(8).enumerate() {
-            let word = u64::from_le_bytes(chunk.try_into().unwrap());
+        for (i, chunk) in randomness.as_chunks::<8>().0.iter().enumerate() {
+            let word = u64::from_le_bytes(*chunk);
             seed ^= word.rotate_left(16 * i as u32);
         }
         Self(seed)

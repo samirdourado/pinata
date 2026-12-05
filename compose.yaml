@@ -1,4 +1,7 @@
-# One compose file for the whole monorepo; each app keeps its own Dockerfile
+# One compose file for the whole monorepo; each app keeps its own Dockerfile.
+# Settings live next to each app and hold no secret here:
+# - pinata_back/.env: database, API and crank (template pinata_back/.env.example)
+# - pinata_front/.env: the web app's public values, read by Next.js at build time
 name: pinata
 
 services:
@@ -9,6 +12,9 @@ services:
       target: runner
     image: pinata-front
     container_name: pinata-front
+    environment:
+      # Server side only: the app's /api/... proxy forwards to the API here
+      API_URL: http://api:8080
     ports:
       - "3000:3000"
     restart: unless-stopped
@@ -21,6 +27,8 @@ services:
       target: dev
     image: pinata-front-dev
     container_name: pinata-front-dev
+    environment:
+      API_URL: http://api:8080
     ports:
       - "3000:3000"
     # Compose Watch copies edited files into the container, so the dev server's
@@ -38,56 +46,84 @@ services:
         - action: rebuild
           path: ./pinata_front/package-lock.json
 
-  # PostgreSQL for the API: docker compose --profile api up -d db
-  # Port 5433 on the host, so it does not clash with a local PostgreSQL on 5432.
-  # Development-only credentials.
+  # PostgreSQL for the API and the crank: docker compose --profile api up -d db
+  # Reachable only from this machine, on port 5433 (a local PostgreSQL may use 5432).
   db:
     profiles: [api]
     image: postgres:18-alpine
     container_name: pinata-db
-    environment:
-      POSTGRES_USER: pinata
-      POSTGRES_PASSWORD: pinata
-      POSTGRES_DB: pinata
+    # POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB
+    env_file: ./pinata_back/.env
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       # PostgreSQL 18 images keep their data under /var/lib/postgresql
       - pinata-db:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pinata -d pinata"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
+    # Comes back by itself after Docker or the machine restarts
+    restart: unless-stopped
 
   # HTTP API (Rust, Axum): docker compose --profile api up --build
   api:
     profiles: [api]
     build:
       context: ./pinata_back
-      dockerfile: api/Dockerfile
+      args:
+        PACKAGE: pinata-api
     image: pinata-api
     container_name: pinata-api
+    env_file: ./pinata_back/.env
     environment:
-      DATABASE_URL: postgres://pinata:pinata@db:5432/pinata
-      FRONTEND_ORIGIN: http://localhost:3000
+      # The database as seen from inside Docker
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+    # Only this machine can reach the API (for `npm run dev`); browsers reach it
+    # through the web app's /api/... proxy, and the front container uses api:8080
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
     restart: unless-stopped
 
-  # Solana/Anchor toolchain for the on-chain program, the CLI and API development:
-  # docker compose run --rm anchor <command>, e.g. anchor build, cargo test
+  # Automation (crank): bursts full Piñatas, pays the winners and records them.
+  # Its wallet's keypair is mounted as a secret at run time, never built into the image.
+  crank:
+    profiles: [api]
+    build:
+      context: ./pinata_back
+      args:
+        PACKAGE: pinata-crank
+    image: pinata-crank
+    container_name: pinata-crank
+    env_file: ./pinata_back/.env
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      CRANK_KEYPAIR_PATH: /run/secrets/crank_keypair
+    secrets:
+      - crank_keypair
+    depends_on:
+      db:
+        condition: service_healthy
+      # The API applies the database migrations
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+  # Solana/Anchor toolchain for the on-chain program and the CLI:
+  # docker compose run --rm anchor <command>, e.g. anchor run test
   anchor:
     profiles: [tools]
-    image: solanafoundation/anchor:v1.0.2
+    build:
+      context: ./pinata_back/toolchain
+    image: pinata-anchor
     container_name: pinata-anchor
     working_dir: /workdir/pinata_back
-    environment:
-      # Reaches the db service when it is running (docker compose --profile api up -d db)
-      DATABASE_URL: postgres://pinata:pinata@db:5432/pinata
     volumes:
       - ./pinata_back:/workdir/pinata_back
       # Build output and caches live in volumes: much faster than the Windows bind mount
@@ -95,6 +131,13 @@ services:
       - anchor-cargo-registry:/root/.cargo/registry
       - anchor-cargo-git:/root/.cargo/git
       - solana-config:/root/.config/solana
+      # Platform-tools downloaded by cargo build-sbf (hundreds of MB)
+      - solana-cache:/root/.cache/solana
+
+secrets:
+  # The crank wallet's keypair (git-ignored). On a server, keep a new keypair at this path.
+  crank_keypair:
+    file: ./pinata_back/keys/crank-keypair.json
 
 volumes:
   pinata-db:
@@ -102,3 +145,4 @@ volumes:
   anchor-cargo-registry:
   anchor-cargo-git:
   solana-config:
+  solana-cache:

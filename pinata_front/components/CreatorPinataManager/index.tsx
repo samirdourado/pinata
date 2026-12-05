@@ -8,12 +8,11 @@ import {
   burstCreatorPinata,
   openCreatorPinata,
   reloadPinataPage,
-  settleCreatorPinata,
 } from "@/utils/socialStore";
 import { lamportsToSol, shortenAddress, solToLamports } from "@/utils/solana";
 import { getTransactionErrorMessage } from "@/utils/walletErrors";
 
-/** While the oracle draws (a few seconds), the Piñata is read again this often. */
+/** While the oracle draws and the crank pays the winner (seconds), the Piñata is read again this often. */
 const DRAW_REFRESH_MS = 3000;
 
 interface CreatorPinataManagerProps {
@@ -36,14 +35,15 @@ export const CreatorPinataManager = ({ username, wallet }: CreatorPinataManagerP
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState("");
   const active = page?.active;
-  const isDrawing = active?.status === "drawing";
+  const isBursting = active?.status === "drawing" || active?.status === "drawn";
 
-  // The VRF oracle answers within seconds: keep reading until the winner is drawn
+  // The VRF oracle draws within seconds, then the crank pays the winner and
+  // closes the round: keep reading until it is gone
   useEffect(() => {
-    if (!isDrawing) return;
+    if (!isBursting) return;
     const interval = window.setInterval(() => reloadPinataPage(username), DRAW_REFRESH_MS);
     return () => window.clearInterval(interval);
-  }, [isDrawing, username]);
+  }, [isBursting, username]);
 
   const run = async (action: string, task: () => Promise<void>) => {
     setError("");
@@ -174,29 +174,11 @@ export const CreatorPinataManager = ({ username, wallet }: CreatorPinataManagerP
       )}
 
       {active.status === "drawn" && (
-        <>
-          <p className="text-xs text-foreground">
-            {active.winners.length
-              ? `Winner: ${active.winners.map((winner) => shortenAddress(winner)).join(", ")}`
-              : "No eligible tickets: the prize goes half to the platform, half to the platform Piñata."}
-          </p>
-          <button
-            type="button"
-            onClick={() =>
-              run("settle", () =>
-                settleCreatorPinata(username, wallet, active.address, active.winners, walletInput()),
-              )
-            }
-            disabled={busyAction !== null}
-            className="min-h-11 w-full rounded-xl bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {busyAction === "settle"
-              ? "Approve in your wallet..."
-              : active.winners.length
-                ? "Pay the winner"
-                : "Close the Piñata"}
-          </button>
-        </>
+        <p className="text-xs text-foreground">
+          {active.winners.length
+            ? `Winner: ${active.winners.map((winner) => shortenAddress(winner)).join(", ")}. The prize is being paid automatically.`
+            : "No eligible tickets: the prize goes half to the platform, half to the platform Piñata."}
+        </p>
       )}
 
       {wrongWallet && (

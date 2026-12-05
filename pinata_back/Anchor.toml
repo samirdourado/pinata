@@ -16,9 +16,10 @@ cluster = "localnet"
 wallet = "~/.config/solana/id.json"
 
 [scripts]
+# anchor run build: the program for SBPF v3, the only version Devnet and mainnet accept
+# for new deploys (plain `anchor build` here produces v0). The app builds its
+# instructions by hand, so no IDL is needed.
+# The program keypair lives in keys/ (git-ignored) and is copied next to the .so (target/ is a Docker volume).
+build = "mkdir -p target/deploy && cp keys/pinata-program-keypair.json target/deploy/pinata-keypair.json && cargo build-sbf --arch v3 --manifest-path programs/pinata/Cargo.toml --sbf-out-dir target/deploy"
 # anchor run test: builds the program, then runs the unit tests and the LiteSVM tests against target/deploy/pinata.so
-test = "anchor build && cargo test"
-
-[hooks]
-# The program keypair lives in keys/ (git-ignored); target/ is a Docker volume
-pre_build = "mkdir -p target/deploy && cp keys/pinata-program-keypair.json target/deploy/pinata-keypair.json"
+test = "anchor run build && cargo test"

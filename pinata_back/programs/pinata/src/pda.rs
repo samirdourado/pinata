@@ -1,6 +1,6 @@
 //! Program account addresses (PDAs), for clients: the CLI, the API and the tests.
 
-use anchor_lang::prelude::Pubkey;
+use anchor_lang::{prelude::Pubkey, solana_program::bpf_loader_upgradeable};
 
 use crate::{CONFIG_SEED, CREATOR_SEED, IDENTITY_SEED, PINATA_SEED};
 
@@ -19,6 +19,11 @@ pub fn pinata(owner: &Pubkey, round: u64) -> Pubkey {
 
 pub fn platform_pinata(round: u64) -> Pubkey {
     pinata(&config(), round)
+}
+
+/// The program's data account (upgradeable loader), which names its upgrade authority.
+pub fn program_data() -> Pubkey {
+    Pubkey::find_program_address(&[crate::ID.as_ref()], &bpf_loader_upgradeable::ID).0
 }
 
 /// Signs the VRF requests on behalf of the program.

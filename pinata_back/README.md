@@ -4,19 +4,15 @@ Backend for [Pinata](../README.md), in Rust:
 
 - **On-chain program** (Rust, [Anchor](https://www.anchor-lang.com/)): the money side. It handles paid comment splits, the Piñata prize pools and their verifiable random draws.
 - **API** (Rust, [Axum](https://github.com/tokio-rs/axum), PostgreSQL): the content side. It handles wallet sign-in, profiles, posts, comments, votes and Piñata pages, and checks every paid comment against its Solana transaction.
-- **CLI** (Rust): Devnet tooling to initialize the program, run test rounds and drive the API end to end.
+- **Crank** (Rust): the automation. It bursts full Piñatas, pays the winners and records them.
+- **CLI** (Rust): admin commands to initialize the program, change its Config and show its state.
 
 The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md) (Portuguese).
 
 [Português](#-português)
 
 > [!NOTE]
-> **Status: phase 4 of 5.**
-> - The program is deployed to Devnet and was tested there with the real MagicBlock oracle.
-> - The API runs with PostgreSQL.
-> - The frontend signs in with the wallet, pays comments on-chain, and opens, bursts and pays out creator Piñatas.
->
-> Next phases: frontend integration, then draw automation.
+> **Status: phase 5 of 5, on Devnet.** Everything runs on Devnet: program, API, crank and web app. The code is ready for mainnet (see [Going to mainnet](#going-to-mainnet)); only the launch is pending.
 
 ## 🇺🇸 English
 
@@ -29,7 +25,7 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
   - The platform Piñata bursts at 100%, or on the 1st of the month (Brasília time) from the Config minimum.
 - **Verifiable draw** (`consume_randomness`): the [MagicBlock VRF](https://docs.magicblock.gg/pages/verifiable-randomness-functions-vrfs/introduction/solana-vrf) oracle delivers proven randomness. There is 1 winner for a creator Piñata and up to 3 distinct winners for the platform Piñata.
 - **Payout** (`settle`): pays the winners and closes the Piñata. With no eligible tickets, half goes to the platform and half to the platform Piñata.
-- **Config** (`initialize`, `update_config`): the split, minimum comment, target ranges, platform rules and timezone live on-chain and can be changed by the admin.
+- **Config** (`initialize`, `update_config`): the split, minimum comment, target ranges, platform rules and timezone live on-chain. Only the program's upgrade authority can initialize it, and only the admin can change it.
 
 ### What the API does
 
@@ -41,7 +37,7 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
   1. The API saves the comment as `pending` and returns the accounts the wallet needs to pay.
   2. After payment, the API reads the transaction from Solana and publishes the comment only if it paid for that exact comment, wallet, creator and amount.
 - **The wallet is the commenter's identity.** If someone comments anonymously and later signs in with the same wallet, all their past comments show their profile.
-- **Piñatas** are read live from the chain. Past winners come from the database, because settled Piñata accounts are closed on-chain.
+- **Piñatas** are read live from the chain. Past winners come from the database, which the crank fills, because settled Piñata accounts are closed on-chain.
 
 | Method and path | What it does |
 | --- | --- |
@@ -53,60 +49,87 @@ The design, business rules and decisions are in [docs/DESIGN.md](docs/DESIGN.md)
 | `POST /posts/{id}/comments` · `POST /comments/{id}/confirm` | Start a paid comment; confirm it with the transaction signature |
 | `GET /pinatas/rules` · `GET /pinatas/platform` · `GET /pinatas/winners` | On-chain rules; platform Piñata; latest winners |
 
+### What the crank does
+
+Every 15 seconds (`CRANK_INTERVAL_SECONDS`) it reads every Piñata of the program and:
+
+1. **pays** each drawn Piñata (`settle`) and records its winners in `pinata_winners`, with the payment transaction;
+2. **bursts** each creator Piñata that reached 100% of its target;
+3. **bursts** the platform Piñata at 100%, or on the 1st of the month from its minimum.
+
+The program checks every rule again, so the crank cannot burst or pay anything the rules do not allow. Its wallet only pays transaction fees and the rent of the next platform round, returned when that round is settled.
+
 ### Layout
 
 ```text
-Anchor.toml                  Anchor workspace (program id, test script, build hook)
-keys/                        Keypairs: program, deploy/admin, test wallets (git-ignored, never commit them)
+Anchor.toml                  Anchor workspace (program id, build and test scripts)
+keys/                        Keypairs: program, deploy/admin, crank (git-ignored, never commit them)
 docs/DESIGN.md               Architecture, business rules and decisions
 programs/pinata/src/
   lib.rs                     Instruction list
   instructions/              One file per instruction (+ vrf.rs, the shared VRF accounts)
   state/                     Accounts: Config, CreatorProfile, Pinata
-  pda.rs                     Account addresses, shared by the CLI, the API and the tests
+  pda.rs, ix.rs              Account addresses and instructions for clients (CLI, crank, API, tests)
   draw.rs, calendar.rs       Winner selection and "1st of the month" (unit tested)
   events.rs, error.rs, constants.rs
 programs/pinata/tests/       LiteSVM tests; fixtures/ has the MagicBlock VRF program dumped from Devnet
-api/
-  migrations/                Database schema (applied when the API starts)
-  src/                       auth, users, posts, comments, pinatas, chain (Solana reads)
-  Dockerfile, .env.example
-cli/                         Devnet client: init, status, draw-demo, api-demo
+.env.example                 Settings of the database, the API and the crank (copy to .env)
+api/                         HTTP API: migrations/ (database schema), src/
+crank/                       Automation service
+cli/                         Admin CLI; config/ holds the Config for Devnet and a mainnet template
+toolchain/Dockerfile         Build tools: the Anchor image plus Solana CLI 4.4 (SBPF v3)
+Dockerfile                   Image of the Rust services (PACKAGE=pinata-api or pinata-crank)
 ```
 
 ### Build and test (Docker)
 
-You only need Docker. The toolchain (Rust, Solana CLI 3.1, Anchor CLI 1.0.2) runs in the official `solanafoundation/anchor:v1.0.2` image through the `anchor` service in the root `compose.yaml`. Run these from the repository root:
+You only need Docker. Run these from the repository root:
 
 ```bash
-docker compose run --rm anchor anchor build          # compile to target/deploy/pinata.so
+docker compose run --rm anchor anchor run build      # program for SBPF v3 -> target/deploy/pinata.so
 docker compose run --rm anchor anchor run test       # build + unit tests + LiteSVM tests
 docker compose run --rm anchor bash                  # shell with every tool
 ```
 
-The first build downloads the image (about 10 GB) and compiles every dependency, so it takes a few minutes. `target/` and the Cargo caches live in Docker volumes, which keeps later builds fast.
+- The `anchor` service builds `toolchain/Dockerfile`: the official `solanafoundation/anchor:v1.0.2` image plus **Solana CLI 4.4.2**. Devnet and mainnet only accept new deploys of **SBPF v3** programs, and only Solana CLI 4.x can build them. Plain `anchor build` in this image still produces SBPF v0: use `anchor run build`.
+- The first build downloads several GB and compiles every dependency, so it takes a while. `target/`, the Cargo caches and the Solana platform-tools live in Docker volumes, which keeps later builds fast.
+- The program keypair in `keys/` defines the program address (`CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8`). Back up the whole `keys/` folder: without the program keypair, the program cannot be deployed at the same address.
 
-The program keypair in `keys/` defines the program address (`CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8`). A `pre_build` hook copies it into `target/deploy/`. Back up the whole `keys/` folder: without the program keypair, the program cannot be deployed at the same address.
-
-### Run the API (Docker)
+### Run the services (Docker)
 
 ```bash
-docker compose --profile api up --build -d db api                            # PostgreSQL (host port 5433) + API on http://localhost:8080
-docker compose run --rm anchor cargo run -q -p pinata-cli -- api-demo http://api:8080   # end-to-end test against the API
-docker compose --profile api down                                       # stop (the data stays in the pinata-db volume)
+cp pinata_back/.env.example pinata_back/.env   # once: then set POSTGRES_PASSWORD (long, random)
+docker compose --profile api up --build -d db api crank   # PostgreSQL + API + crank
+docker compose logs -f crank    # what the automation is doing
+docker compose --profile api down                         # stop (the data stays in the pinata-db volume)
 ```
 
-- **The API applies its migrations when it starts.**
-- **The database starts empty:** accounts, posts and comments are created through the app.
-- **`api-demo`** does what the web app does (it needs a post whose author has an open Piñata), with a test wallet instead of Phantom:
-  1. sign in by signing the message;
-  2. comment on a post, paying on Devnet;
-  3. let the API confirm the payment;
-  4. like the post.
+- **The API applies the database migrations when it starts.** The database starts empty: everything is created through the app.
+- **The API is private.** Browsers never call it: the web app's server forwards `/api/...` to it (`pinata_front/app/api/[...path]/route.ts`), so its address is not in the browser code, it has no CORS, and its port only listens on this machine (`127.0.0.1:8080`). On a server, expose only the web app.
+- **One settings file for the backend:** `pinata_back/.env` is read by Docker Compose (the database container is created with its `POSTGRES_*` values) and by `cargo run` on this machine. The API and the crank connect with the same `POSTGRES_*` values; `DATABASE_HOST`/`DATABASE_PORT` say where the database is (`localhost:5433` from this machine; `compose.yaml` sets `db:5432` inside Docker).
+- **The database restarts by itself** with Docker (`restart: unless-stopped`). If DBeaver says "Connection refused", check that `pinata-db` is up: `docker compose ps`.
+- **The crank's keypair** (`keys/crank-keypair.json`) is mounted as a Compose secret at run time, never built into an image. The container runs as an unprivileged user, so the file must be readable (`chmod 644`); on a shared server, keep it in a folder only the deploy user can open.
 
-Settings are environment variables; `api/.env.example` lists them with their defaults. Copy it to `pinata_back/.env` for runs on your machine (`cargo run -p pinata-api`). Variables already set win, so in Docker the `DATABASE_URL` and `FRONTEND_ORIGIN` from `compose.yaml` are used. To use your own PostgreSQL instead of the container, point `DATABASE_URL` at it.
+### Secrets
 
-To browse the database (DBeaver, pgAdmin, psql), connect to `localhost`, port `5433`, database `pinata`, user `pinata`, password `pinata` (development only), schema `public`. Inside Docker the host is `db` and the port 5432.
+| Secret | Where it lives | Never |
+| --- | --- | --- |
+| Database password | `pinata_back/.env` (`POSTGRES_PASSWORD`), git-ignored | in `compose.yaml`, in code, in the web app |
+| RPC URL with an API key | `pinata_back/.env` (`SOLANA_RPC_URL`, server side) | in `NEXT_PUBLIC_*` variables, which end up in the browser |
+| Keypairs: program, admin, crank | `keys/` (git-ignored, excluded from Docker images by `.dockerignore`) | in Git, in images, in chat or logs |
+| Platform wallet | its owner's wallet (hardware wallet or multisig on mainnet) | on any server: the program only needs its address |
+
+The web app's settings are in `pinata_front/.env` (template `pinata_front/.env.example`): `API_URL` stays on the app's server; `NEXT_PUBLIC_SOLANA_CLUSTER` (the network) is compiled into the app and anyone can read it, which is fine: it is not a secret. The browser uses the network's public RPC; a paid RPC (`SOLANA_RPC_URL`) is only used by the API and the crank, so its key never reaches the browser. The database listens on `127.0.0.1:5433` only. To browse it (DBeaver, pgAdmin, psql), connect to `localhost`, port `5433`, database and user `pinata`, password = `POSTGRES_PASSWORD` from `pinata_back/.env`.
+
+### Admin CLI
+
+```bash
+docker compose run --rm anchor cargo run -q -p pinata-cli -- status
+docker compose run --rm anchor cargo run -q -p pinata-cli -- update-config cli/config/devnet.json
+docker compose run --rm anchor cargo run -q -p pinata-cli -- --url <rpc> --keypair <file> init <config.json>
+```
+
+The Config files (`cli/config/`) hold amounts in lamports (1 SOL = 1,000,000,000) and percentages in basis points (10,000 = 100%). The program validates them again. `update-config` changes the rules for Piñatas opened afterwards; open ones keep their own target and minimum.
 
 ### Devnet
 
@@ -114,25 +137,36 @@ To browse the database (DBeaver, pgAdmin, psql), connect to `localhost`, port `5
 | --- | --- |
 | Program | [`CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8`](https://solscan.io/account/CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8?cluster=devnet) |
 | Admin and upgrade authority (`keys/deploy-keypair.json`) | `DFmPPpaVFRdf3ewjy47HD2kMzzX4pEYjQscfqvbagdqb` |
+| Crank (`keys/crank-keypair.json`) | `F8tXNkjJNthES7ucWrPsEnFCC4eknRGEHxs5maTbdRCr` |
 | Platform wallet | `BHC69pYbBMppUc9xc4QLMCbiPm9W7EMstYSr3gPJ3Bin` |
 | Config | `9hjHx23ZqsLwezgNBB14XVThbBrbYTLVyqTSUPhuJqZL` |
 
-The Devnet Config uses the agreed rules with small amounts (`devnet_params` in `cli/src/main.rs`): minimum comment 0.005 SOL, creator targets from 0.01 SOL, platform Piñata target 0.1 SOL.
+The Devnet Config (`cli/config/devnet.json`) uses the agreed rules with small amounts: minimum comment 0.005 SOL, creator targets from 0.01 SOL, platform Piñata target 0.1 SOL.
 
 ```bash
 # upgrade the program after a change (keeps the address)
-docker compose run --rm anchor bash -c "anchor build && solana program deploy target/deploy/pinata.so --program-id keys/pinata-program-keypair.json --keypair keys/deploy-keypair.json --url devnet"
-
-docker compose run --rm anchor cargo run -q -p pinata-cli -- status      # Config, platform and creator Piñatas
-docker compose run --rm anchor cargo run -q -p pinata-cli -- draw-demo   # full round with the real oracle
+docker compose run --rm anchor bash -c "anchor run build && solana program deploy target/deploy/pinata.so --program-id keys/pinata-program-keypair.json --keypair keys/deploy-keypair.json --url devnet"
 ```
 
-`draw-demo` runs a full round and resumes from the current state if it is interrupted:
-1. opens a creator Piñata, with the admin key as the creator;
-2. funds two test commenters (`keys/devnet-commenter-*.json`, 0.02 SOL each) and pays one comment from each;
-3. bursts the Piñata early;
-4. waits for the MagicBlock oracle;
-5. settles.
+An upgrade needs the program's size in SOL for a temporary buffer (about 2.4 SOL), returned at the end. If a deploy fails, run `solana program close --buffers` with the same keypair to get that SOL back.
+
+### Going to mainnet
+
+The code is the same on both networks: only the settings change. The MagicBlock VRF program and oracle queue exist on mainnet at the same addresses.
+
+1. **New wallets**, never reused from Devnet:
+   - deploy/admin and upgrade authority: a hardware wallet or a multisig (for example Squads) is recommended;
+   - platform wallet: a hardware wallet or a multisig;
+   - crank: a new keypair in `keys/`, funded with a little SOL for fees.
+2. **SOL for the deploy:** about 2.4 SOL of rent for the program account (refundable if the program is ever closed), plus as much again temporarily for the upload buffer, plus fees.
+3. **Deploy and initialize, in this order**, with the same admin key (the program only lets its upgrade authority initialize):
+   ```bash
+   docker compose run --rm anchor bash -c "anchor run build && solana program deploy target/deploy/pinata.so --program-id keys/pinata-program-keypair.json --keypair <admin> --url mainnet-beta"
+   cp cli/config/mainnet.example.json cli/config/mainnet.json   # set platform_wallet and review every value
+   docker compose run --rm anchor cargo run -q -p pinata-cli -- --url <mainnet rpc> --keypair <admin> init cli/config/mainnet.json
+   ```
+4. **`pinata_back/.env`** on the server: `SOLANA_CLUSTER=mainnet`, `SOLANA_RPC_URL` from a dedicated RPC provider (the public one limits requests and blocks the crank's account scan), `FRONTEND_ORIGIN` with the real domain, `COOKIE_SECURE=true` (HTTPS) and a new `POSTGRES_PASSWORD`. **`pinata_front/.env`:** `NEXT_PUBLIC_SOLANA_CLUSTER=mainnet`. The API stays private: the app reaches it as `api:8080` inside Docker.
+5. **Rebuild the web app** (`docker compose up --build -d front`): the network is compiled into it.
 
 ---
 
@@ -142,17 +176,13 @@ Backend do [Pinata](../README.md), em Rust:
 
 - **Programa on-chain** (Rust, [Anchor](https://www.anchor-lang.com/)): a parte de dinheiro. Cuida da divisão dos comentários pagos, dos prêmios das Piñatas e dos sorteios verificáveis.
 - **API** (Rust, [Axum](https://github.com/tokio-rs/axum), PostgreSQL): a parte de conteúdo. Cuida do login com a carteira, dos perfis, posts, comentários, votos e páginas das Piñatas, e confere cada comentário pago contra a transação dele na Solana.
-- **CLI** (Rust): ferramentas da Devnet para inicializar o programa, rodar rodadas de teste e testar a API de ponta a ponta.
+- **Crank** (Rust): a automação. Estoura as Piñatas cheias, paga os vencedores e os registra.
+- **CLI** (Rust): comandos de administração para inicializar o programa, alterar a Config e ver o estado.
 
 O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/DESIGN.md).
 
 > [!NOTE]
-> **Status: fase 4 de 5.**
-> - O programa está publicado na Devnet e foi testado lá com o oráculo real da MagicBlock.
-> - A API roda com PostgreSQL.
-> - O frontend entra com a carteira, paga os comentários on-chain e abre, estoura e paga as Piñatas dos criadores.
->
-> Próximas fases: integração com o frontend e automação dos sorteios.
+> **Status: fase 5 de 5, na Devnet.** Tudo roda na Devnet: programa, API, crank e app. O código está pronto para a mainnet (veja [Indo para a mainnet](#indo-para-a-mainnet)); só falta o lançamento.
 
 ### O que o programa faz
 
@@ -163,7 +193,7 @@ O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/
   - A Piñata da plataforma estoura em 100% ou no dia 1º do mês (horário de Brasília) a partir do mínimo da Config.
 - **Sorteio verificável** (`consume_randomness`): o oráculo [VRF da MagicBlock](https://docs.magicblock.gg/pages/verifiable-randomness-functions-vrfs/introduction/solana-vrf) entrega aleatoriedade com prova. São 1 vencedor na Piñata do criador e até 3 vencedores distintos na da plataforma.
 - **Pagamento** (`settle`): paga os vencedores e fecha a Piñata. Sem bilhetes válidos, metade vai para a plataforma e metade para a Piñata da plataforma.
-- **Config** (`initialize`, `update_config`): a divisão, o comentário mínimo, as faixas de meta, as regras da plataforma e o fuso horário ficam on-chain e o admin pode alterá-los.
+- **Config** (`initialize`, `update_config`): a divisão, o comentário mínimo, as faixas de meta, as regras da plataforma e o fuso horário ficam on-chain. Só a *upgrade authority* do programa pode inicializá-lo, e só o admin pode alterar a Config.
 
 ### O que a API faz
 
@@ -175,7 +205,7 @@ O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/
   1. A API guarda o comentário como `pending` e devolve as contas de que a carteira precisa para pagar.
   2. Depois do pagamento, a API lê a transação na Solana e só publica o comentário se ela pagou exatamente aquele comentário, com aquela carteira, aquele criador e aquele valor.
 - **A carteira é a identidade de quem comenta.** Se alguém comenta anônimo e depois entra com a mesma carteira, todos os comentários antigos passam a mostrar o perfil.
-- **As Piñatas** são lidas ao vivo da blockchain. Os vencedores antigos vêm do banco, porque a conta de uma Piñata paga é fechada on-chain.
+- **As Piñatas** são lidas ao vivo da blockchain. Os vencedores antigos vêm do banco, preenchido pelo crank, porque a conta de uma Piñata paga é fechada on-chain.
 
 | Método e caminho | O que faz |
 | --- | --- |
@@ -187,60 +217,87 @@ O desenho, as regras de negócio e as decisões estão em [docs/DESIGN.md](docs/
 | `POST /posts/{id}/comments` · `POST /comments/{id}/confirm` | Iniciar um comentário pago; confirmar com a assinatura da transação |
 | `GET /pinatas/rules` · `GET /pinatas/platform` · `GET /pinatas/winners` | Regras on-chain; Piñata da plataforma; últimos vencedores |
 
+### O que o crank faz
+
+A cada 15 segundos (`CRANK_INTERVAL_SECONDS`), ele lê todas as Piñatas do programa e:
+
+1. **paga** cada Piñata já sorteada (`settle`) e registra os vencedores em `pinata_winners`, com a transação do pagamento;
+2. **estoura** cada Piñata de criador que chegou a 100% da meta;
+3. **estoura** a Piñata da plataforma em 100%, ou no dia 1º do mês a partir do mínimo.
+
+O programa confere todas as regras de novo, então o crank não consegue estourar nem pagar nada fora delas. A carteira dele só paga as taxas das transações e o rent da próxima rodada da plataforma, devolvido quando essa rodada é paga.
+
 ### Estrutura
 
 ```text
-Anchor.toml                  Workspace do Anchor (id do programa, script de teste, hook de build)
-keys/                        Chaves: programa, deploy/admin, carteiras de teste (fora do Git, nunca faça commit)
+Anchor.toml                  Workspace do Anchor (id do programa, scripts de build e de teste)
+keys/                        Chaves: programa, deploy/admin, crank (fora do Git, nunca faça commit)
 docs/DESIGN.md               Arquitetura, regras de negócio e decisões
 programs/pinata/src/
   lib.rs                     Lista de instruções
   instructions/              Um arquivo por instrução (+ vrf.rs, as contas da VRF)
   state/                     Contas: Config, CreatorProfile, Pinata
-  pda.rs                     Endereços das contas, usados pelo CLI, pela API e pelos testes
+  pda.rs, ix.rs              Endereços das contas e instruções para os clientes (CLI, crank, API, testes)
   draw.rs, calendar.rs       Sorteio dos vencedores e "dia 1º do mês" (com testes unitários)
   events.rs, error.rs, constants.rs
 programs/pinata/tests/       Testes com LiteSVM; fixtures/ tem o programa VRF da MagicBlock copiado da Devnet
-api/
-  migrations/                Esquema do banco (aplicado quando a API inicia)
-  src/                       auth, users, posts, comments, pinatas, chain (leituras da Solana)
-  Dockerfile, .env.example
-cli/                         Cliente da Devnet: init, status, draw-demo, api-demo
+.env.example                 Configurações do banco, da API e do crank (copie para .env)
+api/                         API HTTP: migrations/ (esquema do banco), src/
+crank/                       Serviço de automação
+cli/                         CLI de administração; config/ tem a Config da Devnet e um modelo para a mainnet
+toolchain/Dockerfile         Ferramentas de build: a imagem do Anchor mais o Solana CLI 4.4 (SBPF v3)
+Dockerfile                   Imagem dos serviços Rust (PACKAGE=pinata-api ou pinata-crank)
 ```
 
 ### Compilar e testar (Docker)
 
-Você só precisa do Docker. As ferramentas (Rust, Solana CLI 3.1, Anchor CLI 1.0.2) rodam na imagem oficial `solanafoundation/anchor:v1.0.2`, pelo serviço `anchor` do `compose.yaml` da raiz. Rode na raiz do repositório:
+Você só precisa do Docker. Rode na raiz do repositório:
 
 ```bash
-docker compose run --rm anchor anchor build          # compila para target/deploy/pinata.so
+docker compose run --rm anchor anchor run build      # programa em SBPF v3 -> target/deploy/pinata.so
 docker compose run --rm anchor anchor run test       # build + testes unitários + testes com LiteSVM
 docker compose run --rm anchor bash                  # terminal com todas as ferramentas
 ```
 
-O primeiro build baixa a imagem (cerca de 10 GB) e compila todas as dependências, então leva alguns minutos. A `target/` e os caches do Cargo ficam em volumes do Docker, o que deixa os builds seguintes rápidos.
+- O serviço `anchor` constrói o `toolchain/Dockerfile`: a imagem oficial `solanafoundation/anchor:v1.0.2` mais o **Solana CLI 4.4.2**. A Devnet e a mainnet só aceitam deploys novos de programas em **SBPF v3**, e só o Solana CLI 4.x consegue compilá-los. O `anchor build` puro, nesta imagem, ainda gera SBPF v0: use `anchor run build`.
+- O primeiro build baixa vários GB e compila todas as dependências, então demora. A `target/`, os caches do Cargo e as platform-tools da Solana ficam em volumes do Docker, o que deixa os builds seguintes rápidos.
+- A chave do programa em `keys/` define o endereço do programa (`CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8`). Guarde um backup da pasta `keys/` inteira: sem a chave do programa, não dá para publicá-lo no mesmo endereço.
 
-A chave do programa em `keys/` define o endereço do programa (`CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8`). Um hook `pre_build` copia a chave para `target/deploy/`. Guarde um backup da pasta `keys/` inteira: sem a chave do programa, não dá para publicá-lo no mesmo endereço.
-
-### Rodar a API (Docker)
+### Rodar os serviços (Docker)
 
 ```bash
-docker compose --profile api up --build -d db api                            # PostgreSQL (porta 5433 no host) + API em http://localhost:8080
-docker compose run --rm anchor cargo run -q -p pinata-cli -- api-demo http://api:8080   # teste de ponta a ponta contra a API
-docker compose --profile api down                                       # para tudo (os dados ficam no volume pinata-db)
+cp pinata_back/.env.example pinata_back/.env   # uma vez: depois defina o POSTGRES_PASSWORD (longo e aleatório)
+docker compose --profile api up --build -d db api crank   # PostgreSQL + API + crank
+docker compose logs -f crank    # o que a automação está fazendo
+docker compose --profile api down                         # para tudo (os dados ficam no volume pinata-db)
 ```
 
-- **A API aplica as migrations quando inicia.**
-- **O banco começa vazio:** contas, posts e comentários são criados pelo app.
-- **O `api-demo`** faz o que o app faz (ele precisa de um post cujo autor tenha uma Piñata aberta), com uma carteira de teste no lugar do Phantom:
-  1. login assinando a mensagem;
-  2. comentário num post, pago na Devnet;
-  3. confirmação do pagamento pela API;
-  4. curtida no post.
+- **A API aplica as migrations do banco quando inicia.** O banco começa vazio: tudo é criado pelo app.
+- **A API é privada.** O navegador nunca a chama: o servidor do app repassa `/api/...` para ela (`pinata_front/app/api/[...path]/route.ts`). Assim, o endereço dela não aparece no código do navegador, ela não tem CORS e a porta só escuta nesta máquina (`127.0.0.1:8080`). Num servidor, exponha só o app.
+- **Um arquivo de configurações para o backend:** o `pinata_back/.env` é lido pelo Docker Compose (o container do banco é criado com os valores `POSTGRES_*` dele) e pelo `cargo run` na sua máquina. A API e o crank conectam com os mesmos `POSTGRES_*`; `DATABASE_HOST`/`DATABASE_PORT` dizem onde o banco está (`localhost:5433` a partir da sua máquina; dentro do Docker, o `compose.yaml` usa `db:5432`).
+- **O banco volta sozinho** junto com o Docker (`restart: unless-stopped`). Se o DBeaver disser "Connection refused", confira se o `pinata-db` está de pé: `docker compose ps`.
+- **A chave do crank** (`keys/crank-keypair.json`) é montada como *secret* do Compose na hora de rodar, nunca dentro de uma imagem. O container roda com um usuário sem privilégios, então o arquivo precisa ser legível (`chmod 644`); num servidor compartilhado, deixe-o numa pasta que só o usuário do deploy abre.
 
-As configurações são variáveis de ambiente, listadas com os valores padrão em `api/.env.example`. Copie o arquivo para `pinata_back/.env` para rodar na sua máquina (`cargo run -p pinata-api`). Variáveis já definidas têm prioridade, então no Docker valem o `DATABASE_URL` e o `FRONTEND_ORIGIN` do `compose.yaml`. Para usar o seu PostgreSQL em vez do container, aponte o `DATABASE_URL` para ele.
+### Segredos
 
-Para ver o banco (DBeaver, pgAdmin, psql), conecte em `localhost`, porta `5433`, banco `pinata`, usuário `pinata`, senha `pinata` (só para desenvolvimento), schema `public`. Dentro do Docker o host é `db` e a porta 5432.
+| Segredo | Onde fica | Nunca |
+| --- | --- | --- |
+| Senha do banco | `pinata_back/.env` (`POSTGRES_PASSWORD`), fora do Git | no `compose.yaml`, no código, no app |
+| URL do RPC com chave de API | `pinata_back/.env` (`SOLANA_RPC_URL`, lado do servidor) | em variáveis `NEXT_PUBLIC_*`, que vão para o navegador |
+| Chaves: programa, admin, crank | `keys/` (fora do Git e fora das imagens Docker, pelo `.dockerignore`) | no Git, em imagens, no chat ou em logs |
+| Carteira da plataforma | a carteira do dono (carteira de hardware ou multisig na mainnet) | em qualquer servidor: o programa só precisa do endereço |
+
+As configurações do app ficam no `pinata_front/.env` (modelo `pinata_front/.env.example`): o `API_URL` fica no servidor do app; o `NEXT_PUBLIC_SOLANA_CLUSTER` (a rede) é compilado dentro do app e qualquer pessoa pode lê-lo, o que não é problema: não é segredo. O navegador usa o RPC público da rede; um RPC pago (`SOLANA_RPC_URL`) só é usado pela API e pelo crank, então a chave dele nunca chega ao navegador. O banco só aceita conexões em `127.0.0.1:5433`. Para vê-lo (DBeaver, pgAdmin, psql), conecte em `localhost`, porta `5433`, banco e usuário `pinata`, senha = `POSTGRES_PASSWORD` do `pinata_back/.env`.
+
+### CLI de administração
+
+```bash
+docker compose run --rm anchor cargo run -q -p pinata-cli -- status
+docker compose run --rm anchor cargo run -q -p pinata-cli -- update-config cli/config/devnet.json
+docker compose run --rm anchor cargo run -q -p pinata-cli -- --url <rpc> --keypair <arquivo> init <config.json>
+```
+
+Os arquivos de Config (`cli/config/`) guardam valores em lamports (1 SOL = 1.000.000.000) e porcentagens em pontos-base (10.000 = 100%). O programa os valida de novo. O `update-config` muda as regras das Piñatas abertas depois; as já abertas mantêm a meta e o mínimo delas.
 
 ### Devnet
 
@@ -248,22 +305,33 @@ Para ver o banco (DBeaver, pgAdmin, psql), conecte em `localhost`, porta `5433`,
 | --- | --- |
 | Programa | [`CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8`](https://solscan.io/account/CThrD6V4TBegostJqwo9PvGVRZnEUkDba5mNDxv5toN8?cluster=devnet) |
 | Admin e upgrade authority (`keys/deploy-keypair.json`) | `DFmPPpaVFRdf3ewjy47HD2kMzzX4pEYjQscfqvbagdqb` |
+| Crank (`keys/crank-keypair.json`) | `F8tXNkjJNthES7ucWrPsEnFCC4eknRGEHxs5maTbdRCr` |
 | Carteira da plataforma | `BHC69pYbBMppUc9xc4QLMCbiPm9W7EMstYSr3gPJ3Bin` |
 | Config | `9hjHx23ZqsLwezgNBB14XVThbBrbYTLVyqTSUPhuJqZL` |
 
-A Config da Devnet usa as regras combinadas com valores pequenos (`devnet_params` em `cli/src/main.rs`): comentário mínimo de 0,005 SOL, metas de criador a partir de 0,01 SOL e meta da Piñata da plataforma de 0,1 SOL.
+A Config da Devnet (`cli/config/devnet.json`) usa as regras combinadas com valores pequenos: comentário mínimo de 0,005 SOL, metas de criador a partir de 0,01 SOL e meta da Piñata da plataforma de 0,1 SOL.
 
 ```bash
 # atualiza o programa depois de uma mudança (mantém o endereço)
-docker compose run --rm anchor bash -c "anchor build && solana program deploy target/deploy/pinata.so --program-id keys/pinata-program-keypair.json --keypair keys/deploy-keypair.json --url devnet"
-
-docker compose run --rm anchor cargo run -q -p pinata-cli -- status      # Config, Piñata da plataforma e do criador
-docker compose run --rm anchor cargo run -q -p pinata-cli -- draw-demo   # rodada completa com o oráculo real
+docker compose run --rm anchor bash -c "anchor run build && solana program deploy target/deploy/pinata.so --program-id keys/pinata-program-keypair.json --keypair keys/deploy-keypair.json --url devnet"
 ```
 
-O `draw-demo` roda uma rodada completa e, se for interrompido, continua de onde parou:
-1. abre uma Piñata de criador, usando a chave de admin como criador;
-2. manda 0,02 SOL para dois comentaristas de teste (`keys/devnet-commenter-*.json`) e paga um comentário de cada;
-3. estoura a Piñata antes da meta;
-4. espera o oráculo da MagicBlock;
-5. paga o vencedor.
+Uma atualização precisa, temporariamente, do tamanho do programa em SOL para o *buffer* (uns 2,4 SOL), devolvido no fim. Se um deploy falhar, rode `solana program close --buffers` com a mesma chave para recuperar esse SOL.
+
+### Indo para a mainnet
+
+O código é o mesmo nas duas redes: só as configurações mudam. O programa VRF e a fila do oráculo da MagicBlock existem na mainnet nos mesmos endereços.
+
+1. **Carteiras novas**, nunca reaproveitadas da Devnet:
+   - deploy/admin e upgrade authority: recomendada uma carteira de hardware ou uma multisig (por exemplo, Squads);
+   - carteira da plataforma: carteira de hardware ou multisig;
+   - crank: uma chave nova em `keys/`, com um pouco de SOL para as taxas.
+2. **SOL para o deploy:** uns 2,4 SOL de rent da conta do programa (devolvidos se o programa for fechado um dia), mais o mesmo valor temporariamente para o buffer do upload, mais as taxas.
+3. **Deploy e inicialização, nessa ordem**, com a mesma chave de admin (o programa só deixa a *upgrade authority* inicializar):
+   ```bash
+   docker compose run --rm anchor bash -c "anchor run build && solana program deploy target/deploy/pinata.so --program-id keys/pinata-program-keypair.json --keypair <admin> --url mainnet-beta"
+   cp cli/config/mainnet.example.json cli/config/mainnet.json   # defina o platform_wallet e revise cada valor
+   docker compose run --rm anchor cargo run -q -p pinata-cli -- --url <rpc da mainnet> --keypair <admin> init cli/config/mainnet.json
+   ```
+4. **`pinata_back/.env`** no servidor: `SOLANA_CLUSTER=mainnet`, `SOLANA_RPC_URL` de um provedor de RPC dedicado (o público limita as requisições e bloqueia a varredura de contas do crank), `FRONTEND_ORIGIN` com o domínio real, `COOKIE_SECURE=true` (HTTPS) e um `POSTGRES_PASSWORD` novo. **`pinata_front/.env`:** `NEXT_PUBLIC_SOLANA_CLUSTER=mainnet`. A API continua privada: o app a acessa como `api:8080` dentro do Docker.
+5. **Reconstrua o app** (`docker compose up --build -d front`): a rede é compilada dentro dele.

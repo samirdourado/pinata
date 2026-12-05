@@ -1,0 +1,16 @@
+{
+  "platform_wallet": "BHC69pYbBMppUc9xc4QLMCbiPm9W7EMstYSr3gPJ3Bin",
+  "creator_bps": 3500,
+  "creator_pinata_bps": 3500,
+  "platform_pool_bps": 2000,
+  "platform_bps": 1000,
+  "min_comment_lamports": 5000000,
+  "creator_target_min_lamports": 10000000,
+  "creator_target_max_lamports": 1000000000000,
+  "creator_threshold_min_bps": 100,
+  "creator_threshold_max_bps": 9000,
+  "platform_target_lamports": 100000000,
+  "platform_threshold_bps": 6000,
+  "platform_winners": 3,
+  "timezone_offset_seconds": -10800
+}
