@@ -15,8 +15,12 @@ mod users;
 use std::sync::Arc;
 
 use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
-    Router,
+    Json, Router,
 };
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use tower_http::trace::TraceLayer;
@@ -67,7 +71,6 @@ async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error:
         settings: Arc::new(settings),
     };
     let app = Router::new()
-        .route("/health", get(|| async { "ok" }))
         .route("/auth/nonce", post(auth::nonce))
         .route("/auth/verify", post(auth::verify))
         .route("/auth/logout", post(auth::logout))
@@ -83,6 +86,9 @@ async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error:
         .route("/pinatas/rules", get(pinatas::rules))
         .route("/pinatas/platform", get(pinatas::platform))
         .route("/pinatas/winners", get(pinatas::recent_winners))
+        // Every route above needs the proxy's key; the host's health check does not
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_proxy_key))
+        .route("/health", get(|| async { "ok" }))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
@@ -92,4 +98,24 @@ async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error:
         })
         .await?;
     Ok(())
+}
+
+/// Refuses requests without the web app proxy's key, when API_PROXY_KEY is set.
+async fn require_proxy_key(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if let Some(expected) = &state.settings.proxy_key {
+        let given = request
+            .headers()
+            .get("x-pinata-proxy-key")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !constant_time_eq(given.as_bytes(), expected.as_bytes()) {
+            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": "Forbidden" }))).into_response();
+        }
+    }
+    next.run(request).await
+}
+
+/// Compares without stopping at the first different byte, so timing says nothing about the key.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }

@@ -7,8 +7,8 @@
 //! the rules do not allow, so its wallet only pays fees and the next platform
 //! round's rent (returned when that round is settled).
 //!
-//! Settings (environment, or `.env`): POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB,
-//! DATABASE_HOST, DATABASE_PORT, SOLANA_RPC_URL, CRANK_KEYPAIR_PATH, CRANK_INTERVAL_SECONDS.
+//! Settings (environment, or `.env`): DATABASE_URL, or POSTGRES_USER, POSTGRES_PASSWORD,
+//! POSTGRES_DB, DATABASE_HOST and DATABASE_PORT; SOLANA_RPC_URL, CRANK_KEYPAIR_PATH, CRANK_INTERVAL_SECONDS.
 
 use std::{env, error::Error, time::Duration};
 
@@ -97,11 +97,18 @@ async fn run() -> Result<()> {
     }
 }
 
-/// PostgreSQL connection from the variables the database container is created with
-/// (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB) and where to reach it
-/// (DATABASE_HOST, DATABASE_PORT: localhost:5433 from this machine, db:5432 inside Docker).
+/// PostgreSQL connection. A hosted database (Neon, Render...) gives a connection URL:
+/// DATABASE_URL, with `?sslmode=require`. Otherwise, the variables the local database
+/// container is created with (POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB) and where
+/// to reach it (DATABASE_HOST, DATABASE_PORT: localhost:5433 from this machine,
+/// db:5432 inside Docker).
 fn database_options() -> std::result::Result<PgConnectOptions, String> {
-    let password = env::var("POSTGRES_PASSWORD").map_err(|_| "POSTGRES_PASSWORD is not set")?;
+    if let Ok(url) = env::var("DATABASE_URL") {
+        return url
+            .parse()
+            .map_err(|_| "DATABASE_URL is not a valid PostgreSQL URL".to_string());
+    }
+    let password = env::var("POSTGRES_PASSWORD").map_err(|_| "POSTGRES_PASSWORD or DATABASE_URL is not set")?;
     let port = var_or("DATABASE_PORT", "5433")
         .parse()
         .map_err(|_| "DATABASE_PORT must be a port number")?;

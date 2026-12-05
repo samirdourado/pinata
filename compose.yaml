@@ -12,6 +12,10 @@ services:
       target: runner
     image: pinata-front
     container_name: pinata-front
+    # Server-side secrets (API_PROXY_KEY), loaded at run time: never in the image
+    env_file:
+      - path: ./pinata_front/.env.local
+        required: false
     environment:
       # Server side only: the app's /api/... proxy forwards to the API here
       API_URL: http://api:8080
@@ -27,6 +31,9 @@ services:
       target: dev
     image: pinata-front-dev
     container_name: pinata-front-dev
+    env_file:
+      - path: ./pinata_front/.env.local
+        required: false
     environment:
       API_URL: http://api:8080
     ports:
