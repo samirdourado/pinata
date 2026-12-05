@@ -8,6 +8,8 @@ pub mod draw;
 pub mod error;
 pub mod events;
 pub mod instructions;
+#[cfg(not(target_os = "solana"))]
+pub mod ix;
 pub mod pda;
 pub mod state;
 

@@ -34,7 +34,6 @@ export interface iPinataPage {
 /** Rules from the program's on-chain Config. */
 export interface iRules {
   programId: string;
-  platformWallet: string;
   minCommentLamports: number;
   creatorBps: number;
   creatorPinataBps: number;

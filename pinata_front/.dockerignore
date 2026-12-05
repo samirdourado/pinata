@@ -8,6 +8,8 @@ pinata_front
 .gitignore
 .vercel
 .env*
+# .env only holds public NEXT_PUBLIC_* values, which the build needs
+!.env
 *.tsbuildinfo
 next-env.d.ts
 npm-debug.log*

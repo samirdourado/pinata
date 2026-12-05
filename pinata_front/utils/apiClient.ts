@@ -1,7 +1,8 @@
-/** Base URL of the Pinata API (pinata_back/api). */
-const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080"
-).replace(/\/$/, "");
+/**
+ * The Pinata API, reached through the app's own server (app/api/[...path]),
+ * so the browser never learns the API's address.
+ */
+const API_BASE = "/api";
 
 /** An API error, carrying the API's own message and the HTTP status (0 if unreachable). */
 export class ApiError extends Error {
@@ -20,8 +21,8 @@ interface ApiRequestOptions {
 }
 
 /**
- * Calls the API and returns its JSON. `credentials: "include"` sends the
- * HttpOnly session cookie, which the API sets on sign-in. Throws ApiError
+ * Calls the API and returns its JSON. The HttpOnly session cookie, which the
+ * API sets on sign-in, is a cookie of this origin and goes along. Throws ApiError
  * with the API's `{"error": "..."}` message on any non-2xx status.
  */
 export async function apiRequest<T>(
@@ -30,9 +31,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    response = await fetch(`${API_BASE}${path}`, {
       method,
-      credentials: "include",
+      credentials: "same-origin",
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

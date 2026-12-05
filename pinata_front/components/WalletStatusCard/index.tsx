@@ -8,6 +8,7 @@ import {
   useIsHydrated,
 } from "@/components/SolanaProvider";
 import { findSupportedWallet, SUPPORTED_WALLETS } from "@/data/solanaWallets";
+import { SOLANA_CLUSTER_LABEL } from "@/utils/solana";
 
 export const WalletStatusCard = () => {
   const isHydrated = useIsHydrated();
@@ -24,7 +25,7 @@ export const WalletStatusCard = () => {
 
   if (isHydrated && connected && wallet) {
     title = `Connected with ${wallet.adapter.name}`;
-    detail = "Your wallet is ready for Pinata on Devnet.";
+    detail = `Your wallet is ready for Pinata on ${SOLANA_CLUSTER_LABEL}.`;
     statusClassName = "bg-success";
   } else if (isHydrated && detectedNames.length) {
     title =

@@ -9,3 +9,6 @@
 # Python cache from the video generator
 /videos/__pycache__/
 /videos/*.py[cod]
+
+# Safety net: settings live in pinata_back/.env and pinata_front/.env
+.env

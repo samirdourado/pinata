@@ -13,7 +13,7 @@ export default function Home() {
   const { winners, error: winnersError } = useRecentWinners();
   const rules = useRules();
   const trendingPosts = posts && sortPosts(posts, "score").slice(0, 3);
-  // Totals over the posts in the feed (demo comments included)
+  // Totals over the posts loaded in the feed
   const paidComments = posts?.reduce((total, post) => total + post.commentCount, 0);
   const paidLamports = posts?.reduce((total, post) => total + post.commentsLamports, 0);
   const creatorsLamports =

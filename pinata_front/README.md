@@ -24,7 +24,7 @@ Live: https://pinata-zeta.vercel.app/ · [Português](#-português)
 
 - **Solana wallet:** real connection through the Wallet Adapter (Devnet), live balance, and a supported wallets page
 - **Accounts:** sign in with a Solana wallet, no password. The wallet signs a [Sign In With Solana](https://github.com/phantom/sign-in-with-solana) message (free, no transaction). The first sign-in creates the account and asks for a display name, username, and optional bio. **Connect with your wallet**, in the navbar, does it in one click: with one Solana wallet in the browser it uses that one, with several it opens the wallet picker
-- **Dashboard:** posts published, the comments your wallet paid for and their total value, your Piñata (create, burst, pay the winner), and reward history
+- **Dashboard:** posts published, the comments your wallet paid for and their total value, your Piñata (create, burst; the payout is automatic), and reward history
 - **Feed:** home with Piñata Pool card and top trending posts, plus a Trending page sorted by votes, comments, or SOL paid
 - **Posts and comments:** free posts from your profile. Paid comments with a chosen value from the on-chain minimum (0.005 SOL on Devnet): the API prepares the payment, your wallet signs `pay_comment`, and the API publishes the comment once it finds the payment on Solana. Each paid comment links to its transaction. Anyone with a wallet can comment, signed in or not, but only on posts whose author has an open Piñata
 - **Votes:** upvotes and downvotes, one per account and post, saved by the API
@@ -69,11 +69,11 @@ Validation rules, checked by the form and again by the API: username 3 to 20 cha
 ### Project structure
 
 ```text
-app/          Routes (App Router)
+app/          Routes (App Router); app/api/[...path] is the same-origin proxy to the API
 components/   UI: WalletSignIn, AuthProvider, Navbar, PostCard, PostDetailModal, ProfileView, PinataPoolCard...
               Wallet: SolanaProvider (connection, wallet, balance hooks), WalletButton, WalletModal,
               WalletDirectory, WalletStatusCard
-data/         Mock profiles, posts, comments, and winners; solanaWallets (supported wallet catalog)
+data/         solanaWallets (supported wallet catalog)
 interface/    TypeScript models
 utils/        apiClient (calls to the API), authStore (wallet sign-in and session), socialStore (posts, votes, comments,
               profiles, Piñatas from the API), pinataProgram (the program's instructions and addresses), solana (cluster, RPC, SOL and address helpers),
@@ -95,7 +95,7 @@ docker compose down                  # stop and remove the containers
 - `front` (default) builds the `runner` stage of the [Dockerfile](Dockerfile): a Node.js 24 Alpine image that runs the Next.js standalone server (`output: "standalone"` in `next.config.ts`) as the non-root `node` user, with only the files the server needs.
 - `front-dev` (profile `dev`) builds the `dev` stage and runs `next dev`. [Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/) copies each file you save into the container, so hot reload works on Windows and macOS without polling. Changes to `package.json` or `package-lock.json` rebuild the image.
 - Both use port 3000, so run one at a time. With the standalone Compose binary, write `docker-compose` instead of `docker compose`.
-- Signing in needs the API: `docker compose --profile api up --build -d db api` (see [pinata_back](../pinata_back/README.md)). The app calls it at `http://localhost:8080`; set `NEXT_PUBLIC_API_URL` to use another address. Open the app at `http://localhost:3000` exactly: the API only accepts that origin (`FRONTEND_ORIGIN`).
+- Signing in needs the API: `docker compose --profile api up --build -d db api crank` (see [pinata_back](../pinata_back/README.md)). The browser never calls the API directly: it calls `/api/...` on the app, and the app's server forwards the request to `API_URL` (`pinata_front/.env`, copied from `.env.example`; `http://api:8080` in Docker). The API's address never reaches the browser. Open the app at `http://localhost:3000` exactly: that is the domain written in the sign-in message (`FRONTEND_ORIGIN`).
 
 #### With Node.js
 
@@ -123,11 +123,12 @@ You need two Phantom wallets on Devnet with some Devnet SOL: A (the creator) and
 2. Open `/dashboard`, set the target and the early-burst minimum, and click **Create Piñata**. Then publish a post from your profile.
 3. Sign out, switch Phantom to wallet B, and sign in. Open A's post, write a comment, and click **Comment**: Phantom asks you to approve the payment.
 4. The comment appears once the API confirms the payment. Its **view transaction** link shows the split on Solana Explorer (35% creator, 35% creator Piñata, 20% platform Piñata, 10% platform), and A's Piñata prize grows on the profile.
-5. Sign out, switch back to wallet A, and open `/dashboard`. Once the prize reaches the early-burst minimum, click **Burst Piñata**; when the oracle has drawn B as the winner, click **Pay the winner**.
+5. Sign out, switch back to wallet A, and open `/dashboard`. Once the prize reaches the early-burst minimum, click **Burst Piñata**. The oracle draws B as the winner and, seconds later, the crank pays B and records the win: the dashboard shows it on its own, and A can open the next Piñata. A Piñata that reaches 100% of its target bursts without anyone clicking.
 
 ### Next steps for Solana
 
-- Automatic bursts and payouts, and the winner history filled on each payout (backend automation)
+- Mainnet launch (the code is ready; see "Going to mainnet" in [pinata_back](../pinata_back/README.md))
+- Blinks for paid comments, USDC support
 
 ---
 
@@ -151,7 +152,7 @@ You need two Phantom wallets on Devnet with some Devnet SOL: A (the creator) and
 
 - **Carteira Solana:** conexão real pelo Wallet Adapter (Devnet), saldo em tempo real e página de carteiras compatíveis
 - **Contas:** login com uma carteira Solana, sem senha. A carteira assina uma mensagem no formato [Sign In With Solana](https://github.com/phantom/sign-in-with-solana) (grátis, sem transação). O primeiro login cria a conta e pede nome de exibição, username e bio opcional. O botão **Connect with your wallet**, na navbar, faz tudo num clique: com uma carteira Solana no navegador ele usa essa, com várias abre o seletor de carteiras
-- **Dashboard:** posts publicados, os comentários que a sua carteira pagou e o valor total, a sua Piñata (criar, estourar, pagar o vencedor) e o histórico de recompensas
+- **Dashboard:** posts publicados, os comentários que a sua carteira pagou e o valor total, a sua Piñata (criar, estourar; o pagamento é automático) e o histórico de recompensas
 - **Feed:** home com o card do Piñata Pool e os posts em alta, além da página Trending ordenada por votos, comentários ou SOL pago
 - **Posts e comentários:** posts grátis pelo perfil. Comentários pagos com valor escolhido a partir do mínimo on-chain (0,005 SOL na Devnet): a API prepara o pagamento, a sua carteira assina o `pay_comment` e a API publica o comentário quando encontra o pagamento na Solana. Cada comentário pago tem link para a transação. Qualquer pessoa com carteira comenta, com ou sem login, mas só em posts cujo autor tem uma Piñata aberta
 - **Votos:** positivos e negativos, um por conta e post, guardados pela API
@@ -208,7 +209,7 @@ docker compose down                  # para e remove os containers
 - `front` (padrão) gera o estágio `runner` do [Dockerfile](Dockerfile): uma imagem Node.js 24 Alpine que roda o servidor standalone do Next.js (`output: "standalone"` no `next.config.ts`) com o usuário sem privilégios `node`, só com os arquivos de que o servidor precisa.
 - `front-dev` (perfil `dev`) gera o estágio `dev` e roda o `next dev`. O [Compose Watch](https://docs.docker.com/compose/how-tos/file-watch/) copia cada arquivo que você salva para dentro do container, então o hot reload funciona no Windows e no macOS sem polling. Mudanças no `package.json` ou no `package-lock.json` geram a imagem de novo.
 - Os dois usam a porta 3000, então rode um de cada vez. Com o Compose avulso, use `docker-compose` no lugar de `docker compose`.
-- Para entrar no app, a API precisa estar rodando: `docker compose --profile api up --build -d db api` (veja a [pinata_back](../pinata_back/README.md)). O app a chama em `http://localhost:8080`; defina `NEXT_PUBLIC_API_URL` para usar outro endereço. Abra o app exatamente em `http://localhost:3000`: a API só aceita essa origem (`FRONTEND_ORIGIN`).
+- Para entrar no app, a API precisa estar rodando: `docker compose --profile api up --build -d db api crank` (veja a [pinata_back](../pinata_back/README.md)). O navegador nunca chama a API diretamente: ele chama `/api/...` no próprio app, e o servidor do app repassa o pedido para o `API_URL` (`pinata_front/.env`, copiado do `.env.example`; `http://api:8080` no Docker). O endereço da API nunca chega ao navegador. Abra o app exatamente em `http://localhost:3000`: é o domínio escrito na mensagem de login (`FRONTEND_ORIGIN`).
 
 #### Com Node.js
 
@@ -229,8 +230,9 @@ Você precisa de duas carteiras no Phantom, na Devnet e com algum SOL de Devnet:
 2. Abra o `/dashboard`, escolha a meta e o mínimo para estourar e clique em **Create Piñata**. Depois publique um post pelo seu perfil.
 3. Saia, troque o Phantom para a carteira B e entre. Abra o post de A, escreva um comentário e clique em **Comment**: o Phantom pede para você aprovar o pagamento.
 4. O comentário aparece quando a API confirma o pagamento. O link **view transaction** mostra a divisão no Solana Explorer (35% criador, 35% Piñata do criador, 20% Piñata da plataforma, 10% plataforma), e o prêmio da Piñata de A cresce no perfil.
-5. Saia, volte para a carteira A e abra o `/dashboard`. Quando o prêmio chegar ao mínimo, clique em **Burst Piñata**; quando o oráculo sortear B como vencedor, clique em **Pay the winner**.
+5. Saia, volte para a carteira A e abra o `/dashboard`. Quando o prêmio chegar ao mínimo, clique em **Burst Piñata**. O oráculo sorteia B como vencedor e, segundos depois, o crank paga B e registra a vitória: o dashboard mostra isso sozinho, e A pode abrir a próxima Piñata. Uma Piñata que chega a 100% da meta estoura sem ninguém clicar.
 
 ### Próximos passos na Solana
 
-- Estouros e pagamentos automáticos, e o histórico de vencedores preenchido a cada pagamento (automação no backend)
+- Lançamento na mainnet (o código está pronto; veja "Indo para a mainnet" na [pinata_back](../pinata_back/README.md))
+- Blinks para comentários pagos, suporte a USDC

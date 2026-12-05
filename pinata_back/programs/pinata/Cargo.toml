@@ -25,12 +25,12 @@ anchor-lang = { version = "1.2.2", features = ["init-if-needed"] }
 ephemeral-vrf-sdk = { version = "=0.17.3", features = ["anchor"] }
 
 [dev-dependencies]
-litesvm = "0.10.0"
-solana-message = "3.0.1"
-solana-transaction = "3.0.2"
+litesvm = "0.18.3"
+solana-message = "4"
+solana-transaction = "4"
 solana-signer = "3.0.0"
 solana-keypair = "3.0.1"
-solana-account = "3"
+solana-account = "4"
 solana-clock = "3"
 solana-signature = "3"
 

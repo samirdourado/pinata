@@ -38,4 +38,6 @@ pub enum PinataError {
     InvalidVrfAccount,
     #[msg("Arithmetic overflow")]
     MathOverflow,
+    #[msg("Only the program's upgrade authority can initialize it")]
+    NotUpgradeAuthority,
 }

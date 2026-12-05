@@ -12,7 +12,6 @@ import {
   payCommentInstruction,
   requestCreatorDrawInstruction,
   sendAndConfirm,
-  settleCreatorPinataInstruction,
 } from "@/utils/pinataProgram";
 
 // ----- API shapes (snake_case, as pinata_back/api returns them) -----
@@ -88,7 +87,6 @@ interface ApiPinataPage {
 
 interface ApiRules {
   program_id: string;
-  platform_wallet: string;
   min_comment_lamports: number;
   creator_bps: number;
   creator_pinata_bps: number;
@@ -373,7 +371,6 @@ export function ensureRules() {
       ...current,
       rules: {
         programId: rules.program_id,
-        platformWallet: rules.platform_wallet,
         minCommentLamports: rules.min_comment_lamports,
         creatorBps: rules.creator_bps,
         creatorPinataBps: rules.creator_pinata_bps,
@@ -561,35 +558,6 @@ export async function burstCreatorPinata(
     wallet,
     sendTransaction,
     requestCreatorDrawInstruction(programId(), wallet, new PublicKey(pinataAddress)),
-  );
-  reloadPinataPage(username);
-}
-
-/** Pays a drawn Piñata's winner and closes it, so the creator can open the next one. */
-export async function settleCreatorPinata(
-  username: string,
-  creatorWallet: string,
-  pinataAddress: string,
-  winners: string[],
-  { wallet, connection, sendTransaction }: WalletInput,
-) {
-  const rules = state.rules;
-  if (!rules) throw new Error("The Piñata rules are still loading. Try again.");
-  // The platform Piñata open right now (it gets half when nobody was eligible)
-  const platform = await apiRequest<ApiPinataPage>("/pinatas/platform");
-  if (!platform.active) throw new Error("The platform Piñata could not be read. Try again.");
-  await sendAndConfirm(
-    connection,
-    wallet,
-    sendTransaction,
-    settleCreatorPinataInstruction(
-      programId(),
-      new PublicKey(pinataAddress),
-      new PublicKey(creatorWallet),
-      new PublicKey(rules.platformWallet),
-      new PublicKey(platform.active.address),
-      winners.map((winner) => new PublicKey(winner)),
-    ),
   );
   reloadPinataPage(username);
 }

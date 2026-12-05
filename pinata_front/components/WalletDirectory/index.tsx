@@ -10,6 +10,7 @@ import { WalletButton } from "@/components/WalletButton";
 import { findSupportedWallet, SUPPORTED_WALLETS } from "@/data/solanaWallets";
 import {
   getExplorerAddressUrl,
+  IS_DEVNET,
   SOLANA_CLUSTER_LABEL,
   SOLANA_FAUCET_URL,
 } from "@/utils/solana";
@@ -186,6 +187,7 @@ export const WalletDirectory = () => {
           </ul>
         </article>
 
+        {IS_DEVNET && (
         <article className="rounded-2xl border border-card-border bg-card p-5 shadow-sm sm:p-6">
           <h2 className="text-lg font-bold text-foreground">
             Get {networkLabel} SOL
@@ -206,12 +208,13 @@ export const WalletDirectory = () => {
             Open Solana Faucet
           </a>
         </article>
+        )}
       </section>
 
       <p className="text-xs text-muted">
-        Comment fees and Piñata prizes are still simulated in this prototype.
-        Connecting a wallet only reads your public address and balance. Pinata
-        does not request signatures or send transactions yet.
+        Connecting a wallet reads your public address and balance. Your wallet
+        asks you to approve each signature: to sign in, to pay a comment, and to
+        open or burst your Piñata.
       </p>
     </main>
   );

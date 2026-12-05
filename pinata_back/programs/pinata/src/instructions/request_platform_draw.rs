@@ -12,6 +12,7 @@ use crate::{
 /// the rules are checked here:
 /// - at 100% of the target, on any day;
 /// - on the 1st of the month (Config timezone), from the Config minimum.
+///
 /// The next platform round opens in the same transaction, so comments never stop.
 #[derive(Accounts)]
 pub struct RequestPlatformDraw<'info> {

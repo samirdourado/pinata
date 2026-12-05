@@ -15,12 +15,11 @@ mod users;
 use std::sync::Arc;
 
 use axum::{
-    http::{header::CONTENT_TYPE, HeaderValue, Method},
     routing::{get, post},
     Router,
 };
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 use crate::{chain::Chain, config::Settings};
@@ -48,7 +47,7 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::from_env()?;
-    let db = PgPoolOptions::new().max_connections(10).connect(&settings.database_url).await?;
+    let db = PgPoolOptions::new().max_connections(10).connect_with(settings.database.clone()).await?;
     // Migrations are compiled into the binary from api/migrations/
     sqlx::migrate!().run(&db).await?;
 
@@ -56,13 +55,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
-    // The web app runs on another origin and sends the session cookie, so CORS
-    // must name that origin exactly and allow credentials.
-    let cors = CorsLayer::new()
-        .allow_origin(settings.frontend_origin.parse::<HeaderValue>()?)
-        .allow_methods([Method::GET, Method::POST, Method::PATCH])
-        .allow_headers([CONTENT_TYPE])
-        .allow_credentials(true);
+    // No CORS: browsers never call the API directly. The web app's server
+    // forwards /api/... to it (pinata_front/app/api/[...path]/route.ts), so a
+    // page on any other site cannot read the API's answers.
     let listener = tokio::net::TcpListener::bind(&settings.bind_addr).await?;
     tracing::info!("listening on {}", settings.bind_addr);
 
@@ -88,7 +83,6 @@ async fn serve(db: PgPool, settings: Settings) -> Result<(), Box<dyn std::error:
         .route("/pinatas/rules", get(pinatas::rules))
         .route("/pinatas/platform", get(pinatas::platform))
         .route("/pinatas/winners", get(pinatas::recent_winners))
-        .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 

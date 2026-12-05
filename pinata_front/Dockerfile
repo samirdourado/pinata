@@ -1,4 +1,4 @@
-﻿# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1
 
 # Node 24 ships npm 11, the version that wrote package-lock.json.
 ARG NODE_VERSION=24-alpine
@@ -16,7 +16,8 @@ COPY . .
 EXPOSE 3000
 CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
 
-# Production build (output: "standalone")
+# Production build (output: "standalone"). Next.js reads .env here: its
+# NEXT_PUBLIC_* values are baked into the browser code, so they are public.
 FROM deps AS builder
 COPY . .
 RUN npm run build

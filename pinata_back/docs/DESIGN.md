@@ -123,13 +123,13 @@ O SOL do prêmio fica na própria conta `Pinata`. Invariante: `saldo = rent(tama
 
 | Instrução | Quem assina | O que faz |
 | --- | --- | --- |
-| `initialize` | admin | cria a `Config` e a 1ª rodada do pool |
+| `initialize` | upgrade authority do programa | cria a `Config` e a 1ª rodada do pool |
 | `update_config` | admin | altera os parâmetros (vale para as próximas piñatas) |
 | `open_creator_pinata` | criador | cria a piñata do criador (meta e mínimo dentro das faixas) |
 | `pay_comment` | comentarista | divide o pagamento e registra os bilhetes |
 | `request_draw` | qualquer um (dono, no estouro antecipado) | confere as regras, congela o prêmio e pede a VRF; no pool, abre a próxima rodada |
 | `consume_randomness` | só o oráculo VRF | escolhe os vencedores |
-| `settle` | qualquer um | paga os vencedores e fecha a conta, devolvendo os depósitos |
+| `settle` | qualquer um (na prática, o crank) | paga os vencedores e fecha a conta, devolvendo os depósitos |
 
 ### Sorteio
 
@@ -137,7 +137,7 @@ O SOL do prêmio fica na própria conta `Pinata`. Invariante: `saldo = rent(tama
 
 ### Limitação conhecida
 
-`initialize` pode ser chamada por qualquer carteira, uma única vez. Por isso o deploy e a inicialização devem ser feitos em sequência pelo admin, como foi feito na Devnet. Para produção, a instrução deve exigir que quem chama seja a *upgrade authority* do programa.
+`initialize` só aceita a *upgrade authority* do programa (lida da conta ProgramData do loader), e só uma vez. Assim, ninguém consegue inicializar o programa antes do admin entre o deploy e a inicialização (feito em 05/12/2026).
 
 O oráculo da MagicBlock pode entregar a mesma resposta mais de uma vez. As entregas repetidas falham dentro do próprio programa VRF (erro `0x1`) e aparecem como transações com erro no histórico da piñata. Isso é normal e não custa nada ao Pinata.
 
@@ -184,7 +184,7 @@ API em Rust (Axum + SQLx) com PostgreSQL 18. O esquema completo e comentado est�
 
 ### Vencedores **[decisão técnica]**
 
-Por enquanto, a tabela `pinata_winners` fica vazia. O dashboard já permite ao criador estourar a piñata e pagar o vencedor (`settle`), mas quem registra o vencedor no banco é a automação da fase 5, a cada `settle`.
+A conta de uma piñata paga é fechada on-chain, então o histórico de vencedores fica na tabela `pinata_winners`, preenchida pelo crank. Ele grava os vencedores **antes** de enviar o `settle` (com `ON CONFLICT DO NOTHING`, então repetir não duplica) e depois guarda a assinatura da transação. Assim, uma queda entre os dois passos nunca perde um vencedor.
 
 ## 6. Dados
 
@@ -196,11 +196,14 @@ Não há dados de demonstração (decidido em 04/12/2026): o banco começa vazio
 2. **Deploy na Devnet e teste do sorteio com a VRF real** (feito em 02/11/2026: o oráculo respondeu em cerca de 2 s; os endereços estão no README)
 3. **API em Rust (Axum + SQLx) + PostgreSQL, com migrations** (feito em 02/11/2026; testada de ponta a ponta com um comentário pago na Devnet)
 4. **Frontend: trocar o `localStorage` pela API e fazer os pagamentos reais** (feito em 03/12/2026: login com a carteira, comentários pagos, e a Piñata do criador aberta, estourada e paga pelo dashboard)
-5. Automação: estouros ao atingir 100% e no dia 1º
+5. **Automação (crank)** (feita em 05/12/2026): estouros ao atingir 100% e no dia 1º, `settle` e registro dos vencedores. A cada 15 s, o crank lê todas as piñatas do programa (`getProgramAccounts` filtrado pelo discriminador). A carteira dele é própria (`keys/crank-keypair.json`) e só paga taxas e o rent da próxima rodada da plataforma.
+
+Pronto para a mainnet (falta só o lançamento): carteiras novas (hardware ou multisig), RPC dedicado, `SOLANA_CLUSTER=mainnet`, `COOKIE_SECURE=true` e a Config em `cli/config/mainnet.example.json`. O passo a passo está no README do backend.
 
 ## 8. Versões e testes
 
-- Ferramentas: imagem Docker oficial `solanafoundation/anchor:v1.0.2` (Anchor CLI 1.0.2, Solana CLI 3.1.10)
+- Ferramentas: imagem Docker oficial `solanafoundation/anchor:v1.0.2` (Anchor CLI 1.0.2) mais o Solana CLI 4.4.2 (`toolchain/Dockerfile`). Desde a ativação do SBPF v3, a Devnet e a mainnet só aceitam deploys novos de programas em SBPF v3; o `anchor build` dessa versão gera SBPF v0, então o build é `anchor run build` (`cargo build-sbf --arch v3`).
+- Testes com LiteSVM 0.18 (que executa SBPF v3), o que exige Rust 1.98.1 (`rust-toolchain.toml`).
 - Crate `anchor-lang` **1.2.2**. As macros do Anchor sempre resolvem para a versão 1.x mais nova, e fixar a `anchor-lang` em 1.0.2 quebra o build.
 - VRF: crate `ephemeral-vrf-sdk` 0.17.3 (feature `anchor`), só a parte de VRF do SDK da MagicBlock
 - Rede: Solana **Devnet**

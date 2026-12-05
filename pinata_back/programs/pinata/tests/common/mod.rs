@@ -90,13 +90,26 @@ impl TestEnv {
         let platform_wallet = Keypair::new();
         svm.airdrop(&admin.pubkey(), 100 * SOL).unwrap();
         svm.airdrop(&platform_wallet.pubkey(), SOL).unwrap();
+        let admin_key = admin.pubkey();
         let mut env = Self {
             svm,
             admin,
             platform_wallet,
         };
+        env.set_upgrade_authority(&admin_key);
         env.set_time(MID_MONTH);
         env
+    }
+
+    /// Makes `authority` the program's upgrade authority, as a real deploy does
+    /// (LiteSVM loads the program as upgradeable, but with no authority).
+    pub fn set_upgrade_authority(&mut self, authority: &Pubkey) {
+        let address = pinata::pda::program_data();
+        let mut account = self.svm.get_account(&address).expect("program data account");
+        // ProgramData header (bincode): variant u32, slot u64, then Option<Pubkey>
+        account.data[12] = 1;
+        account.data[13..45].copy_from_slice(authority.as_ref());
+        self.svm.set_account(address, account).unwrap();
     }
 
     /// Chain with the program initialized with `default_params`.
@@ -116,6 +129,7 @@ impl TestEnv {
                 config: config_pda(),
                 platform_pinata: platform_pinata_pda(1),
                 system_program: anchor_lang::system_program::ID,
+                program_data: pinata::pda::program_data(),
             }
             .to_account_metas(None),
         );
