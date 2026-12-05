@@ -11,7 +11,8 @@ pinata = { path = "../programs/pinata", features = ["no-entrypoint"] }
 anchor-lang = "1.2.2"
 
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid"] }
+# TLS with built-in root certificates: hosted databases (Neon) require it
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid"] }
 uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

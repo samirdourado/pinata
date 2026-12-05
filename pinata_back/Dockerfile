@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 # Rust services of the workspace. Build context: pinata_back/, see compose.yaml.
-# PACKAGE picks the binary: pinata-api or pinata-crank.
+# PACKAGE picks the binary: pinata-api (default) or pinata-crank. Hosts such as
+# Render pass their environment variables as build args, so PACKAGE can be set there.
 
 # Same Rust version as rust-toolchain.toml
 FROM rust:1.98.1-slim-bookworm AS builder
-ARG PACKAGE
+ARG PACKAGE=pinata-api
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
