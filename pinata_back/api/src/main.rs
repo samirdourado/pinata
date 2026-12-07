@@ -1,7 +1,8 @@
 //! Pinata HTTP API. The database keeps the content (profiles, posts, comments,
 //! votes, winners); Solana keeps the money. See pinata_back/README.md.
 //!
-//! `pinata-api` runs the server, after applying any pending migrations.
+//! `pinata-api` runs the server, after applying any pending migrations. With
+//! RUN_CRANK=true it also runs the crank (pinata_back/crank) in the background.
 
 mod auth;
 mod chain;
@@ -40,7 +41,7 @@ pub struct AppState {
 async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| "pinata_api=info,tower_http=info".into()),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| "pinata_api=info,pinata_crank=info,tower_http=info".into()),
         )
         .init();
     if let Err(error) = run().await {
@@ -54,6 +55,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPoolOptions::new().max_connections(10).connect_with(settings.database.clone()).await?;
     // Migrations are compiled into the binary from api/migrations/
     sqlx::migrate!().run(&db).await?;
+
+    if settings.run_crank {
+        // Fails here on a missing or invalid wallet, rather than serving without automation
+        let crank = pinata_crank::Crank::from_env(db.clone()).map_err(|error| format!("crank: {error}"))?;
+        tokio::spawn(crank.run());
+    }
 
     serve(db, settings).await
 }
