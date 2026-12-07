@@ -17,6 +17,9 @@ pub struct Settings {
     /// Shared secret the web app's proxy sends in `x-pinata-proxy-key`. When set,
     /// every other request is refused, so a public API host only answers the app.
     pub proxy_key: Option<String>,
+    /// Run the crank (automation) inside the API process (RUN_CRANK=true), instead
+    /// of the separate pinata-crank service. Its settings are the crank's own.
+    pub run_crank: bool,
 }
 
 impl Settings {
@@ -31,6 +34,7 @@ impl Settings {
             frontend_origin: var_or("FRONTEND_ORIGIN", "http://localhost:3000"),
             cookie_secure: var_or("COOKIE_SECURE", "false") == "true",
             proxy_key: env::var("API_PROXY_KEY").ok().filter(|key| !key.is_empty()),
+            run_crank: var_or("RUN_CRANK", "false") == "true",
         })
     }
 

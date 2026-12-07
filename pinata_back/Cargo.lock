@@ -2960,6 +2960,7 @@ dependencies = [
  "dotenvy",
  "ed25519-dalek",
  "pinata",
+ "pinata-crank",
  "rand 0.8.8",
  "serde",
  "serde_json",

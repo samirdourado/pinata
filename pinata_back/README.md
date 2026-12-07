@@ -75,7 +75,7 @@ programs/pinata/src/
 programs/pinata/tests/       LiteSVM tests; fixtures/ has the MagicBlock VRF program dumped from Devnet
 .env.example                 Settings of the database, the API and the crank (copy to .env)
 api/                         HTTP API: migrations/ (database schema), src/
-crank/                       Automation service
+crank/                       Automation: its own service, or inside the API (RUN_CRANK=true)
 cli/                         Admin CLI; config/ holds the Config for Devnet and a mainnet template
 toolchain/Dockerfile         Build tools: the Anchor image plus Solana CLI 4.4 (SBPF v3)
 Dockerfile                   Image of the Rust services (PACKAGE=pinata-api or pinata-crank)
@@ -152,30 +152,32 @@ An upgrade needs the program's size in SOL for a temporary buffer (about 2.4 SOL
 
 ### Hosting: Vercel, Render and Neon
 
-The web app runs on Vercel, the API and the crank on Render, and the database on Neon. The settings are the same variables as in `.env`, typed into each dashboard.
+The web app runs on Vercel, the API on Render (free web service), and the database on Neon. The crank runs inside the API (`RUN_CRANK=true`), so it needs no second service: Render's Background Workers have no free plan. The settings are the same variables as in `.env`, typed into each dashboard.
 
 - **Neon:** copy the **direct** connection string (host without `-pooler`): the API's migrations take a session lock that a pooled connection does not keep. It already ends in `?sslmode=require`; the API and the crank connect over TLS.
-- **Render, API** (Web Service, Docker): Dockerfile `pinata_back/Dockerfile`, build context `pinata_back`, health check path `/health`.
-- **Render, crank** (Background Worker, Docker, same Dockerfile): the environment variable `PACKAGE=pinata-crank` picks the binary (Render passes variables to the build). Its keypair goes in a **Secret File** named `crank-keypair.json`, which Render mounts at `/etc/secrets/crank-keypair.json`.
+- **Render, API** (Web Service, Docker, free instance): Root Directory empty, Dockerfile Path `pinata_back/Dockerfile`, Docker Build Context Directory `pinata_back`, health check path `/health`. With the build context left at the repository root, the build fails with "could not find `Cargo.toml` in `/app`".
+- **cron-job.org** (free): a job that opens `https://<the API's Render address>/health` every 10 minutes, so the free web service, and the crank inside it, never sleeps. `/health` needs no key. Render's free plan gives 750 hours a month, enough for one service always on.
 - **Vercel:** root directory `pinata_front`. Redeploy after changing a variable: `NEXT_PUBLIC_SOLANA_CLUSTER` is compiled in.
 
-| Variable | API (Render) | Crank (Render) | Web app (Vercel) |
-| --- | --- | --- | --- |
-| `DATABASE_URL` | Neon connection string | the same | |
-| `SOLANA_CLUSTER` | `devnet` | | |
-| `SOLANA_RPC_URL` | Devnet RPC (dedicated on mainnet) | the same | |
-| `FRONTEND_ORIGIN` | the app's address, e.g. `https://pinata-zeta.vercel.app` | | |
-| `COOKIE_SECURE` | `true` | | |
-| `API_PROXY_KEY` | long random value | | the same value |
-| `PACKAGE` | | `pinata-crank` | |
-| `CRANK_KEYPAIR_PATH` | | `/etc/secrets/crank-keypair.json` | |
-| `API_URL` | | | the API's Render address, e.g. `https://pinata-api.onrender.com` |
-| `NEXT_PUBLIC_SOLANA_CLUSTER` | | | `devnet` |
+| Variable | API (Render) | Web app (Vercel) |
+| --- | --- | --- |
+| `DATABASE_URL` | Neon connection string | |
+| `SOLANA_CLUSTER` | `devnet` | |
+| `SOLANA_RPC_URL` | Devnet RPC (dedicated on mainnet) | |
+| `FRONTEND_ORIGIN` | the app's address, e.g. `https://pinata-zeta.vercel.app` | |
+| `COOKIE_SECURE` | `true` | |
+| `API_PROXY_KEY` | long random value | the same value |
+| `RUN_CRANK` | `true` | |
+| `CRANK_KEYPAIR` | the content of `keys/crank-keypair.json` (the `[12,34,...]` array) | |
+| `API_URL` | | the API's Render address, e.g. `https://pinata-api.onrender.com` |
+| `NEXT_PUBLIC_SOLANA_CLUSTER` | | `devnet` |
 
 - **`API_PROXY_KEY`** protects the API on its public Render address: without the key it answers `403` (except `/health`). Only Vercel's server knows it; the browser never sees it or the API's address.
 - **`FRONTEND_ORIGIN`** must be the exact address users open: it is the domain in the sign-in message, and the wallet compares it with the page. Vercel preview URLs have other addresses, so sign-in there shows a domain warning.
 - Do not set `PORT` or `BIND_ADDR` on Render: it chooses the port and the API reads `PORT`.
-- Render's free web services sleep after 15 minutes without traffic, so the first request afterwards takes about a minute. Background Workers (the crank) need a paid instance.
+- **`CRANK_KEYPAIR`** is the crank wallet's secret key: it only goes in Render's environment. Instead, a **Secret File** `crank-keypair.json` with `CRANK_KEYPAIR_PATH=/etc/secrets/crank-keypair.json` also works. If the keypair is missing or invalid, the API does not start, and the log says why.
+- Render's free web services sleep after 15 minutes without traffic, and the first request afterwards takes about a minute: the cron-job.org ping prevents it. Even asleep, the API wakes as soon as someone opens the app, and the dashboard polls it while a Piñata is drawing, so `settle` still runs within seconds.
+- On a paid plan, the crank can run as its own Background Worker instead: same Dockerfile with `PACKAGE=pinata-crank` (Render passes variables to the build), its `DATABASE_URL`, `SOLANA_RPC_URL` and keypair, and no `RUN_CRANK` on the API.
 
 ### Going to mainnet
 
@@ -270,7 +272,7 @@ programs/pinata/src/
 programs/pinata/tests/       Testes com LiteSVM; fixtures/ tem o programa VRF da MagicBlock copiado da Devnet
 .env.example                 Configurações do banco, da API e do crank (copie para .env)
 api/                         API HTTP: migrations/ (esquema do banco), src/
-crank/                       Serviço de automação
+crank/                       Automação: serviço próprio, ou dentro da API (RUN_CRANK=true)
 cli/                         CLI de administração; config/ tem a Config da Devnet e um modelo para a mainnet
 toolchain/Dockerfile         Ferramentas de build: a imagem do Anchor mais o Solana CLI 4.4 (SBPF v3)
 Dockerfile                   Imagem dos serviços Rust (PACKAGE=pinata-api ou pinata-crank)
@@ -347,30 +349,32 @@ Uma atualização precisa, temporariamente, do tamanho do programa em SOL para o
 
 ### Hospedagem: Vercel, Render e Neon
 
-O app roda na Vercel, a API e o crank no Render, e o banco no Neon. As configurações são as mesmas variáveis do `.env`, digitadas no painel de cada um.
+O app roda na Vercel, a API no Render (web service grátis), e o banco no Neon. O crank roda dentro da API (`RUN_CRANK=true`), então não precisa de um segundo serviço: os Background Workers do Render não têm plano grátis. As configurações são as mesmas variáveis do `.env`, digitadas no painel de cada um.
 
 - **Neon:** copie a connection string **direta** (host sem `-pooler`): as migrations da API usam uma trava de sessão que a conexão com pooler não mantém. Ela já termina em `?sslmode=require`; a API e o crank conectam com TLS.
-- **Render, API** (Web Service, Docker): Dockerfile `pinata_back/Dockerfile`, contexto de build `pinata_back`, health check em `/health`.
-- **Render, crank** (Background Worker, Docker, mesmo Dockerfile): a variável `PACKAGE=pinata-crank` escolhe o binário (o Render passa as variáveis para o build). A chave dele vai num **Secret File** chamado `crank-keypair.json`, que o Render monta em `/etc/secrets/crank-keypair.json`.
+- **Render, API** (Web Service, Docker, instância grátis): Root Directory vazio, Dockerfile Path `pinata_back/Dockerfile`, Docker Build Context Directory `pinata_back`, health check em `/health`. Com o contexto de build na raiz do repositório, o build falha com "could not find `Cargo.toml` in `/app`".
+- **cron-job.org** (grátis): um job que abre `https://<endereço da API no Render>/health` a cada 10 minutos, para o web service grátis, e o crank dentro dele, nunca dormir. O `/health` não pede chave. O plano grátis do Render dá 750 horas por mês, o suficiente para um serviço sempre ligado.
 - **Vercel:** diretório raiz `pinata_front`. Faça um novo deploy depois de mudar uma variável: o `NEXT_PUBLIC_SOLANA_CLUSTER` é compilado no app.
 
-| Variável | API (Render) | Crank (Render) | App (Vercel) |
-| --- | --- | --- | --- |
-| `DATABASE_URL` | connection string do Neon | a mesma | |
-| `SOLANA_CLUSTER` | `devnet` | | |
-| `SOLANA_RPC_URL` | RPC da Devnet (dedicado na mainnet) | o mesmo | |
-| `FRONTEND_ORIGIN` | o endereço do app, ex.: `https://pinata-zeta.vercel.app` | | |
-| `COOKIE_SECURE` | `true` | | |
-| `API_PROXY_KEY` | valor aleatório e longo | | o mesmo valor |
-| `PACKAGE` | | `pinata-crank` | |
-| `CRANK_KEYPAIR_PATH` | | `/etc/secrets/crank-keypair.json` | |
-| `API_URL` | | | o endereço da API no Render, ex.: `https://pinata-api.onrender.com` |
-| `NEXT_PUBLIC_SOLANA_CLUSTER` | | | `devnet` |
+| Variável | API (Render) | App (Vercel) |
+| --- | --- | --- |
+| `DATABASE_URL` | connection string do Neon | |
+| `SOLANA_CLUSTER` | `devnet` | |
+| `SOLANA_RPC_URL` | RPC da Devnet (dedicado na mainnet) | |
+| `FRONTEND_ORIGIN` | o endereço do app, ex.: `https://pinata-zeta.vercel.app` | |
+| `COOKIE_SECURE` | `true` | |
+| `API_PROXY_KEY` | valor aleatório e longo | o mesmo valor |
+| `RUN_CRANK` | `true` | |
+| `CRANK_KEYPAIR` | o conteúdo de `keys/crank-keypair.json` (o array `[12,34,...]`) | |
+| `API_URL` | | o endereço da API no Render, ex.: `https://pinata-api.onrender.com` |
+| `NEXT_PUBLIC_SOLANA_CLUSTER` | | `devnet` |
 
 - **`API_PROXY_KEY`** protege a API no endereço público do Render: sem a chave, ela responde `403` (menos o `/health`). Só o servidor da Vercel a conhece; o navegador nunca vê a chave nem o endereço da API.
 - **`FRONTEND_ORIGIN`** precisa ser exatamente o endereço que as pessoas abrem: é o domínio da mensagem de login, e a carteira o compara com a página. As URLs de preview da Vercel têm outros endereços, então o login nelas mostra um aviso de domínio.
 - Não defina `PORT` nem `BIND_ADDR` no Render: ele escolhe a porta, e a API lê o `PORT`.
-- No plano grátis do Render, o web service dorme depois de 15 minutos sem acesso, e o primeiro pedido seguinte demora cerca de um minuto. Background Workers (o crank) precisam de uma instância paga.
+- **`CRANK_KEYPAIR`** é a chave secreta da carteira do crank: só vai no ambiente do Render. Como alternativa, funciona um **Secret File** `crank-keypair.json` com `CRANK_KEYPAIR_PATH=/etc/secrets/crank-keypair.json`. Se a chave faltar ou for inválida, a API não sobe, e o log diz o motivo.
+- No plano grátis do Render, o web service dorme depois de 15 minutos sem acesso, e o primeiro pedido seguinte demora cerca de um minuto: o ping do cron-job.org evita isso. Mesmo dormindo, a API acorda assim que alguém abre o app, e o dashboard a consulta enquanto a Piñata está em sorteio, então o `settle` continua saindo em segundos.
+- Num plano pago, o crank pode rodar como Background Worker próprio: mesmo Dockerfile com `PACKAGE=pinata-crank` (o Render passa as variáveis para o build), com `DATABASE_URL`, `SOLANA_RPC_URL` e a chave, e sem `RUN_CRANK` na API.
 
 ### Indo para a mainnet
 
